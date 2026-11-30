@@ -60,6 +60,7 @@ import json
 import os
 import re
 import time
+import threading
 import uuid
 import base64
 import hashlib
@@ -764,25 +765,26 @@ class XiaocanUser:
         if wait_ms > BRAND_WAIT_MAX_MS:
             log(f"[大牌] 距开抢 {int(wait_ms / 1000)}s 超过最大等待 {BRAND_WAIT_MAX_MS // 1000}s, 放弃本次")
             return False
-        # 连接预热(JS: 提前打 2 发查询避免首包吃 TLS 建连延迟)
+        # 预热(JS 原样): fire 2 发池查询, 不等返回 —— 覆盖等待期间的连接
         for _ in range(2):
-            try:
-                self.ExtraBrandCardPool()
-            except Exception:
-                pass
+            threading.Thread(target=self.ExtraBrandCardPool, daemon=True).start()
         if wait_ms > 0:
             log(f"[大牌] 等待 {wait_ms:.0f}ms 后抢券 (offset={getattr(self, 'server_offset_ms', 0)}ms)")
             time.sleep(wait_ms / 1000)
         saved = self.interval
         self.interval = 0            # 抢兑窗口内零间隔(实例级, 不动全局)
         try:
+            # 连续发枪(JS .then() 模式): 发出→不等响应→睡 interval→下一包
             for i in range(1, BRAND_ATTEMPTS + 1):
-                self.GrabExtraBrandCard(BRAND_TYPE)
+                threading.Thread(target=self.GrabExtraBrandCard, args=(BRAND_TYPE,),
+                                 daemon=True).start()
                 if i < BRAND_ATTEMPTS and BRAND_INTERVAL_MS > 0:
                     time.sleep(BRAND_INTERVAL_MS / 1000)
+            # JS 到此不等响应; APP 版以卡包核验为准, 等在途响应回来再查卡包
+            time.sleep((BRAND_INTERVAL_MS + 800) / 1000)
         finally:
             self.interval = saved
-        log(f"[大牌] 已连发 {BRAND_ATTEMPTS} 包 (间隔 {BRAND_INTERVAL_MS}ms), 以卡包核验为准")
+        log(f"[大牌] 已连发 {BRAND_ATTEMPTS} 包 (间隔 {BRAND_INTERVAL_MS}ms), 不等待响应, 以卡包核验为准")
         return True
 
     def GetOwnedBrandCards(self):

@@ -138,11 +138,17 @@ IS_WALLET = False                     # 自动提现, 需要时改 True
 # 且必须走 BrandCardRpc 独立通道(APP 特征头 + hzaiguojiang origin + 显式 SilkwormVip)
 BRAND_ENABLE = os.getenv("XC_BRAND_ENABLE", "true").lower() != "false"
 BRAND_TYPE = 99                        # 9:30 限量券
-BRAND_BEFORE_MS = int(os.getenv("XC_BRAND_BEFORE_MS", "300"))
-BRAND_INTERVAL_MS = int(os.getenv("XC_BRAND_INTERVAL_MS", "200"))
-BRAND_ATTEMPTS = int(os.getenv("XC_BRAND_ATTEMPTS", "5"))
+BRAND_BEFORE_MS = int(os.getenv("XC_BRAND_BEFORE_MS", "300"))       # JS 默认 300
+BRAND_ATTEMPTS = int(os.getenv("XC_BRAND_ATTEMPTS", "5"))           # JS 默认 5
+BRAND_INTERVAL_MS = int(os.getenv("XC_BRAND_INTERVAL_MS", "100"))   # JS 默认 100
 BRAND_WAIT_MAX_MS = int(os.getenv("XC_BRAND_WAIT_MAX_MS", "180000"))
 BRAND_GRAB_METHOD = "VipRightsService.GrabExtraBrandCard"
+
+# 元宝闪购(JS YbFlashSale 参数, 对应环境变量 xcbwc_yb_flash_*)
+YB_FLASH_BEFORE_MS = int(os.getenv("XC_YB_FLASH_BEFORE_MS", "200"))      # JS 默认 200
+YB_FLASH_ATTEMPTS = int(os.getenv("XC_YB_FLASH_ATTEMPTS", "10"))         # JS 默认 10
+YB_FLASH_INTERVAL_MS = int(os.getenv("XC_YB_FLASH_INTERVAL_MS", "300"))  # JS 默认 300
+YB_FLASH_WAIT_MAX_MS = int(os.getenv("XC_YB_FLASH_WAIT_MAX_MS", "180000"))
 
 # 元宝闪购要抢的商品 exchange_id, 默认 200 = svip⚡️1元红包(4000元宝)
 # 可用 XC_YB_GOODS_ID 环境变量覆盖; 也可写多个: "200,199"
@@ -859,17 +865,24 @@ class XiaocanMiniUser:
         return d
 
     def BrandCardAuto(self):
-        """大牌券抢兑主流程(JS BrandCardAuto 逐行对照移植)。
+        """大牌券抢兑主流程 —— JS BrandCardAuto 逐行对照移植(xc.js)。
 
-        判断逻辑照 JS 原版(字段是正确的, 与之前误判的 user_day_num 无关):
-          has===false 跳过 / today_grabbed || is_grabbed 跳过 /
-          无库存且已到开抢时间跳过 / 超等待上限放弃本次(绝不提前提交)
+        流程(JS 原样):
+          1. GetServerTimeOffset      校准服务器时钟
+          2. HasExtraBrandCardPool    has===false 跳过
+          3. ExtraBrandCardPool       找 type=99 的池
+          4. today_grabbed||is_grabbed 跳过 / 无库存且已开抢跳过 / 超等待上限跳过
+          5. 预热: fire 2 发池查询(不 await, 覆盖等待期间的连接)
+          6. 等待 a8 = start - now - before - offset (JS 同式)
+          7. 连发 attempts 包: 发出→不 await→睡 interval_ms→下一包
+             结果在异步回调里收集, 发枪节奏不受响应影响(JS .then() 模式)
+          8. JS 到此为止不等响应; Python 需要返回值, 发完后收割结果
         """
         if not BRAND_ENABLE:
             log("[大牌] 未开启(XC_BRAND_ENABLE=false), 跳过")
             return False
         saved_interval = self.interval
-        self.interval = 0            # 整个抢兑流程零间隔(查询链不再被 3s/请求拖慢)
+        self.interval = 0            # 抢兑全流程零间隔(查询链不受 3s/请求拖慢)
         try:
             return self._brand_auto_inner()
         finally:
@@ -890,54 +903,47 @@ class XiaocanMiniUser:
         if a4.get("today_grabbed") or a5.get("is_grabbed"):
             log(f"[大牌] type={BRAND_TYPE} 今日已领取, 跳过")
             return False
-        before_cnt = self.CountOwnedBrandCards()
-        start_ms = 1000 * (a5.get("start_time") or 0)
-        now_ms = time.time() * 1000
-        if a5.get("has_inventory") is False and (not start_ms or now_ms >= start_ms):
+        before_cnt = self.CountOwnedBrandCards()   # 供发枪后核验(JS 无此步, Python 收尾用)
+        a6 = 1000 * (a5.get("start_time") or 0)    # JS: var a6 = 1000 * Number(a5.start_time || 0)
+        a7 = time.time() * 1000                    # JS: var a7 = Date.now()
+        if a5.get("has_inventory") is False and (not a6 or a7 >= a6):
             log("[大牌] 暂无库存, 跳过")
             return False
-        wait_ms = start_ms - now_ms - BRAND_BEFORE_MS - getattr(self, "server_offset_ms", 0)
-        if wait_ms > BRAND_WAIT_MAX_MS:
-            log(f"[大牌] 距开抢 {int(wait_ms / 1000)}s 超过最大等待 {BRAND_WAIT_MAX_MS // 1000}s, 放弃本次")
+        a8 = (a6 - a7 - BRAND_BEFORE_MS - getattr(self, "server_offset_ms", 0)) if a6 else 0
+        if a8 > BRAND_WAIT_MAX_MS:
+            log(f"[大牌] 距离开抢 {int(a8 / 1000)}s, 超过最大等待 {BRAND_WAIT_MAX_MS // 1000}s, 跳过本次")
             return False
-        if wait_ms > 0:
-            log(f"[大牌] 目标: {a5.get('name')} 等待 {wait_ms:.0f}ms 后抢券 "
-                f"(offset={getattr(self, 'server_offset_ms', 0)}ms)")
-            time.sleep(wait_ms / 1000)
-        else:
-            log(f"[大牌] 目标: {a5.get('name')} 已开放, 立即冲击")
-        # 连接预热(JS 同款: fire-and-forget 2 发查询, 不等返回, 打开 TLS 通道)
-        # 必须放在等待之后 —— 提前打完再等 3 分钟, 连接早冷了(11-30 日志教训)
+        # 预热(JS 原样): fire 2 发池查询, 不等返回 —— 注释"等待期间预热连接",
+        # 即让 TLS 连接在 sleep 期间保持活跃, sleep 完连接正好是热的
         for _ in range(2):
             threading.Thread(target=self.ExtraBrandCardPoolRpc, daemon=True).start()
-        # fire-and-forget 连发(JS 原版 .then() 模式):
-        #   发出 → 不等返回 → 睡 BRAND_INTERVAL_MS → 下一发, 同一时刻最多 1-2 个在途
-        #   结果由结果线程异步收集, 发枪节奏不受服务端响应速度影响
+        if a8 > 0:
+            log(f"[大牌] 等待 {a8:.0f}ms 后抢券 (offset={getattr(self, 'server_offset_ms', 0)}ms)")
+            time.sleep(a8 / 1000)
+        # 连续发枪(JS 原样): 第一包提前 BRAND_BEFORE_MS 发出, 之后每隔 BRAND_INTERVAL_MS 一包
+        # 不等响应直接 fire-and-forget, 结果异步收集
         results = []
         lock = threading.Lock()
         t_fire0 = time.time()
-        for i in range(1, BRAND_ATTEMPTS + 1):
-            threading.Thread(target=self._grab_collect, args=(BRAND_TYPE, results, lock),
-                             daemon=True).start()
-            if i < BRAND_ATTEMPTS and BRAND_INTERVAL_MS > 0:
+        for aa in range(1, BRAND_ATTEMPTS + 1):
+            threading.Thread(target=self._grab_collect,
+                             args=(BRAND_TYPE, aa, results, lock), daemon=True).start()
+            if aa < BRAND_ATTEMPTS and BRAND_INTERVAL_MS > 0:
                 time.sleep(BRAND_INTERVAL_MS / 1000)
         fire_span = (time.time() - t_fire0) * 1000
-        log(f"[大牌] 已连发 {BRAND_ATTEMPTS} 包, 发枪跨度 {fire_span:.0f}ms (间隔 {BRAND_INTERVAL_MS}ms)")
-        # 等最后在途的响应回来(最多 BRAND_INTERVAL_MS + 2×RTT)
-        time.sleep((BRAND_INTERVAL_MS + 500) / 1000)
-        hit = None
+        log(f"[大牌] 已连发 {BRAND_ATTEMPTS} 包 (间隔 {BRAND_INTERVAL_MS}ms, 发枪跨度 {fire_span:.0f}ms), 不等待响应")
+        # JS 到此函数返回不等响应; Python 需要结果做日志/核验, 收割在途响应
+        time.sleep((BRAND_INTERVAL_MS + 800) / 1000)
         with lock:
             hit = next((r for r in results if r.get("code") == 0), None)
-        if hit:
-            log(f"🎉 [大牌] 抢券成功! {json.dumps(hit.get('raw'), ensure_ascii=False)[:150]}")
-            return True
-        with lock:
             codes = {}
             for r in results:
                 k = r.get("code") if r.get("code") is not None else "ERR"
                 codes[k] = codes.get(k, 0) + 1
-        log(f"💔 [大牌] {len(results)}/{BRAND_ATTEMPTS} 包结果 | 分布: {codes}")
-        # 卡包核验(服务端受理但响应丢失的兜底)
+        if hit:
+            log(f"🎉 [大牌] 抢券成功! {json.dumps(hit.get('raw'), ensure_ascii=False)[:150]}")
+            return True
+        log(f"💔 [大牌] {len(results)}/{BRAND_ATTEMPTS} 包 | 分布: {codes}")
         after_cnt = self.CountOwnedBrandCards()
         if after_cnt > before_cnt:
             log(f"🎉 [大牌] 核验通过: 卡包新增 {after_cnt - before_cnt} 张大牌券")
@@ -945,17 +951,20 @@ class XiaocanMiniUser:
         log(f"💔 [大牌] 卡包数量未变化({before_cnt} → {after_cnt}), 本次未抢到")
         return False
 
-    def _grab_collect(self, btype, results, lock):
-        """单发抢券并收集结果(结果线程跑, 不阻塞发枪节奏)。"""
+    def _grab_collect(self, btype, seq, results, lock):
+        """单发抢券(JS .then() 回调对应物): 在独立线程跑, 不阻塞发枪节奏。"""
         try:
             d = self.BrandCardRpc(BRAND_GRAB_METHOD, {"silk_id": self.silk_id, "type": int(btype)},
                                   no_delay=True)
             st = (d or {}).get("status") or {}
             if st.get("code") == 0:
-                log(f"[大牌] 第{len(results) + 1}包 抢券成功 (card_id={((d or {}).get('info') or {}).get('card_id')})")
+                log(f"[大牌] 第{seq}包抢券成功 (card_id={((d or {}).get('info') or {}).get('card_id')})")
+            else:
+                log(f"[大牌] 第{seq}包返回: {json.dumps(st, ensure_ascii=False)[:100]}")
             with lock:
                 results.append({"code": st.get("code"), "msg": st.get("msg"), "raw": d})
         except Exception as e:
+            log(f"[大牌] 第{seq}包发送异常: {e}")
             with lock:
                 results.append({"code": None, "msg": str(e), "raw": None})
 
@@ -1105,21 +1114,20 @@ class XiaocanMiniUser:
             start = item.get("flash_sale_start_at") or 0
             end = item.get("flash_sale_end_at") or 0
             now = time.time()
+            # JS: if (a7 && a8 > a7) 已结束跳过
             if end and now > end:
-                log(f"[闪购] id={eid} 已结束")
+                log(f"[闪购] id={eid} 已结束，跳过")
                 continue
-            if start and start > now:
-                wait_s = start - time.time() - (BRAND_BEFORE_MS / 1000.0)
-                if wait_s > BRAND_WAIT_MAX_MS / 1000.0:
-                    log(f"[闪购] id={eid} 距开抢 {wait_s:.0f}s 超过最大等待 {BRAND_WAIT_MAX_MS // 1000}s, 放弃本次")
-                    continue
-                log(f"[闪购] 正在等待开抢... (剩余 {wait_s:.1f} 秒)")
-                while (start - time.time() - (BRAND_BEFORE_MS / 1000.0)) > 1.0:
-                    time.sleep(0.5)
-                while (start - time.time() - (BRAND_BEFORE_MS / 1000.0)) > 0.0:
-                    time.sleep(0.02)
-                log("⚡ 已到开抢时间, 开始冲击")
-            # 异步打击: 按 150ms 节奏持续投递, 不等响应, 成功即停
+            # JS: a9 = a6 ? a6 - a8 - a0 : 0  (a0=before 200ms, 无时钟校准)
+            a9 = (1000 * start - now * 1000 - YB_FLASH_BEFORE_MS) if start else 0
+            if a9 > YB_FLASH_WAIT_MAX_MS:
+                log(f"[闪购] id={eid} 距离开抢 {int(a9 / 1000)}s，超过最大等待 "
+                    f"{YB_FLASH_WAIT_MAX_MS // 1000}s，跳过本次")
+                continue
+            if a9 > 0:
+                log(f"[闪购] 等待 {a9:.0f}ms 后提交兑换")
+                time.sleep(a9 / 1000)
+            # JS 发枪段: await 串行 attempts 发, 间隔 interval_ms, code=0 即停
             if self.ExchangeYbGoodsAsync(eid):
                 log(f"🎉 [闪购] 抢到 {item.get('goods_name')}!")
                 return True
@@ -1127,72 +1135,29 @@ class XiaocanMiniUser:
         return False
 
     def ExchangeYbGoodsAsync(self, exchange_id):
-        """元宝闪购 fire-and-forget 连发: 发→不等返回→睡 BRAND_INTERVAL_MS→下一发。
+        """元宝闪购 —— JS YbFlashSale 发枪段逐行对照移植。
 
-        同一时刻最多 1-2 个在途请求(不并发轰炸 —— 并发 5 发会触发 50008 频控,
-        11-30 实测)。结果由各自线程异步收集, 发枪节奏不受服务端响应影响。
+        JS 原文(注意: 与大牌不同, 这里是 await 串行, 不是 fire-and-forget):
+          for (var ab = 1; ab <= a1; ab++) {
+            var ac = await this.ExchangeYbGoodsV2(a4);
+            if (0 == code) break;
+            if (ab < a1 && a2 > 0) await sleep(a2);   // a2=interval_ms 默认 300
+          }
+        attempts 默认 10, interval 默认 300ms, before 默认 200ms。
         """
-        results = []
-        lock = threading.Lock()
-        sent = {"n": 0}
-
-        def fire(_):
-            try:
-                d = self.rpc("SilkwormCommunity",
-                             "SilkwormMobileCommunityService.ExchangeGoodsV2",
-                             {"silk_id": self.silk_id, "exchange_id": int(exchange_id)},
-                             no_delay=True)
-            except Exception as e:
-                with lock:
-                    results.append({"ok": False, "err": str(e)})
-                return
+        for ab in range(1, YB_FLASH_ATTEMPTS + 1):
+            d = self.rpc("SilkwormCommunity",
+                         "SilkwormMobileCommunityService.ExchangeGoodsV2",
+                         {"silk_id": self.silk_id, "exchange_id": int(exchange_id)},
+                         no_delay=True)
             st = (d or {}).get("status") or {}
-            with lock:
-                results.append({"ok": st.get("code") == 0, "code": st.get("code"),
-                                "msg": st.get("msg"), "raw": d})
-
-        t0 = time.time()
-        log(f"[闪购] 🚀 fire-and-forget 连发: 每 {BRAND_INTERVAL_MS:.0f}ms 一发, "
-            f"最多 {BRAND_ATTEMPTS} 发, 不等响应")
-        for i in range(1, BRAND_ATTEMPTS + 1):
-            threading.Thread(target=fire, args=(i,), daemon=True).start()
-            sent["n"] = i
-            if i < BRAND_ATTEMPTS and BRAND_INTERVAL_MS > 0:
-                time.sleep(BRAND_INTERVAL_MS / 1000)
-        fire_span = (time.time() - t0) * 1000
-        log(f"[闪购] {sent['n']} 包发出, 发枪跨度 {fire_span:.0f}ms")
-        # 收割在途响应(发完后再等: 最后一发 RTT + 余量)
-        deadline = time.time() + 2.0
-        while time.time() < deadline:
-            with lock:
-                if any(r.get("ok") for r in results):
-                    hit = next(r for r in results if r.get("ok"))
-                    log(f"🎉 [闪购] 兑换成功! "
-                        f"{json.dumps(hit.get('raw'), ensure_ascii=False)[:150]}")
-                    return True
-                if len(results) >= sent["n"]:
-                    break
-            time.sleep(0.05)
-        with lock:
-            hit = next((r for r in results if r.get("ok")), None)
-            codes = {}
-            for r in results:
-                k = r.get("code") if r.get("code") is not None else "ERR"
-                codes[k] = codes.get(k, 0) + 1
-        if hit:
-            log(f"🎉 [闪购] 兑换成功!(延迟回收) "
-                f"{json.dumps(hit.get('raw'), ensure_ascii=False)[:150]}")
-            return True
-        log(f"💔 [闪购] {sent['n']} 发全部未成功 | 分布: {codes}")
-        # 慢响应兜底(P2-8): 全部未确认成功时查一次元宝余额变化, 判断是否实际兑换成功
-        try:
-            before = self._yb_balance_cache
-            after = self.GetYbPoint()
-            if before is not None and after is not None and after < before:
-                log(f"🎉 [闪购] 慢响应核验: 元宝 {before}→{after}, 实际已兑换成功!")
+            code = st.get("code")
+            if code == 0:
+                log(f"[闪购] 第{ab}次提交成功")
                 return True
-        except Exception:
-            pass
+            log(f"[闪购] 第{ab}次返回: {json.dumps(st, ensure_ascii=False)[:100]}")
+            if ab < YB_FLASH_ATTEMPTS and YB_FLASH_INTERVAL_MS > 0:
+                time.sleep(YB_FLASH_INTERVAL_MS / 1000)
         return False
 
     def GetRedPackRainEventsByDate(self, date):
