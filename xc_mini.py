@@ -102,6 +102,7 @@ import os
 import random
 import re
 import time
+import threading
 import uuid
 
 # ---------- HTTP 层: WAF 需要浏览器 TLS 指纹 ----------
@@ -138,7 +139,7 @@ IS_WALLET = False                     # 自动提现, 需要时改 True
 BRAND_ENABLE = os.getenv("XC_BRAND_ENABLE", "true").lower() != "false"
 BRAND_TYPE = 99                        # 9:30 限量券
 BRAND_BEFORE_MS = int(os.getenv("XC_BRAND_BEFORE_MS", "300"))
-BRAND_INTERVAL_MS = int(os.getenv("XC_BRAND_INTERVAL_MS", "100"))
+BRAND_INTERVAL_MS = int(os.getenv("XC_BRAND_INTERVAL_MS", "200"))
 BRAND_ATTEMPTS = int(os.getenv("XC_BRAND_ATTEMPTS", "5"))
 BRAND_WAIT_MAX_MS = int(os.getenv("XC_BRAND_WAIT_MAX_MS", "180000"))
 BRAND_GRAB_METHOD = "VipRightsService.GrabExtraBrandCard"
@@ -867,6 +868,14 @@ class XiaocanMiniUser:
         if not BRAND_ENABLE:
             log("[大牌] 未开启(XC_BRAND_ENABLE=false), 跳过")
             return False
+        saved_interval = self.interval
+        self.interval = 0            # 整个抢兑流程零间隔(查询链不再被 3s/请求拖慢)
+        try:
+            return self._brand_auto_inner()
+        finally:
+            self.interval = saved_interval
+
+    def _brand_auto_inner(self):
         self.GetServerTimeOffset()
         a2 = self.HasExtraBrandCardPool()
         if a2 and a2.get("has") is False:
@@ -891,35 +900,64 @@ class XiaocanMiniUser:
         if wait_ms > BRAND_WAIT_MAX_MS:
             log(f"[大牌] 距开抢 {int(wait_ms / 1000)}s 超过最大等待 {BRAND_WAIT_MAX_MS // 1000}s, 放弃本次")
             return False
-        # 连接预热(JS: 提前 2 发查询, 避免首包吃 TLS 建连延迟)
-        for _ in range(2):
-            try:
-                self.ExtraBrandCardPoolRpc()
-            except Exception:
-                pass
         if wait_ms > 0:
             log(f"[大牌] 目标: {a5.get('name')} 等待 {wait_ms:.0f}ms 后抢券 "
                 f"(offset={getattr(self, 'server_offset_ms', 0)}ms)")
             time.sleep(wait_ms / 1000)
         else:
             log(f"[大牌] 目标: {a5.get('name')} 已开放, 立即冲击")
-        saved = self.interval
-        self.interval = 0            # 抢兑窗口内零间隔(实例级, 不动全局)
-        try:
-            for i in range(1, BRAND_ATTEMPTS + 1):
-                self.GrabExtraBrandCard(BRAND_TYPE)
-                if i < BRAND_ATTEMPTS and BRAND_INTERVAL_MS > 0:
-                    time.sleep(BRAND_INTERVAL_MS / 1000)
-        finally:
-            self.interval = saved
-        log(f"[大牌] 已连发 {BRAND_ATTEMPTS} 包 (间隔 {BRAND_INTERVAL_MS}ms)")
-        # 卡包核验
+        # 连接预热(JS 同款: fire-and-forget 2 发查询, 不等返回, 打开 TLS 通道)
+        # 必须放在等待之后 —— 提前打完再等 3 分钟, 连接早冷了(11-30 日志教训)
+        for _ in range(2):
+            threading.Thread(target=self.ExtraBrandCardPoolRpc, daemon=True).start()
+        # fire-and-forget 连发(JS 原版 .then() 模式):
+        #   发出 → 不等返回 → 睡 BRAND_INTERVAL_MS → 下一发, 同一时刻最多 1-2 个在途
+        #   结果由结果线程异步收集, 发枪节奏不受服务端响应速度影响
+        results = []
+        lock = threading.Lock()
+        t_fire0 = time.time()
+        for i in range(1, BRAND_ATTEMPTS + 1):
+            threading.Thread(target=self._grab_collect, args=(BRAND_TYPE, results, lock),
+                             daemon=True).start()
+            if i < BRAND_ATTEMPTS and BRAND_INTERVAL_MS > 0:
+                time.sleep(BRAND_INTERVAL_MS / 1000)
+        fire_span = (time.time() - t_fire0) * 1000
+        log(f"[大牌] 已连发 {BRAND_ATTEMPTS} 包, 发枪跨度 {fire_span:.0f}ms (间隔 {BRAND_INTERVAL_MS}ms)")
+        # 等最后在途的响应回来(最多 BRAND_INTERVAL_MS + 2×RTT)
+        time.sleep((BRAND_INTERVAL_MS + 500) / 1000)
+        hit = None
+        with lock:
+            hit = next((r for r in results if r.get("code") == 0), None)
+        if hit:
+            log(f"🎉 [大牌] 抢券成功! {json.dumps(hit.get('raw'), ensure_ascii=False)[:150]}")
+            return True
+        with lock:
+            codes = {}
+            for r in results:
+                k = r.get("code") if r.get("code") is not None else "ERR"
+                codes[k] = codes.get(k, 0) + 1
+        log(f"💔 [大牌] {len(results)}/{BRAND_ATTEMPTS} 包结果 | 分布: {codes}")
+        # 卡包核验(服务端受理但响应丢失的兜底)
         after_cnt = self.CountOwnedBrandCards()
         if after_cnt > before_cnt:
             log(f"🎉 [大牌] 核验通过: 卡包新增 {after_cnt - before_cnt} 张大牌券")
             return True
         log(f"💔 [大牌] 卡包数量未变化({before_cnt} → {after_cnt}), 本次未抢到")
         return False
+
+    def _grab_collect(self, btype, results, lock):
+        """单发抢券并收集结果(结果线程跑, 不阻塞发枪节奏)。"""
+        try:
+            d = self.BrandCardRpc(BRAND_GRAB_METHOD, {"silk_id": self.silk_id, "type": int(btype)},
+                                  no_delay=True)
+            st = (d or {}).get("status") or {}
+            if st.get("code") == 0:
+                log(f"[大牌] 第{len(results) + 1}包 抢券成功 (card_id={((d or {}).get('info') or {}).get('card_id')})")
+            with lock:
+                results.append({"code": st.get("code"), "msg": st.get("msg"), "raw": d})
+        except Exception as e:
+            with lock:
+                results.append({"code": None, "msg": str(e), "raw": None})
 
     def BrandCardGrabFlow(self, *_args, **_kw):
         """抢大牌主流程 —— 11-28 重写为 JS BrandCardAuto 移植版, 见 BrandCardAuto。"""
@@ -1089,13 +1127,13 @@ class XiaocanMiniUser:
         return False
 
     def ExchangeYbGoodsAsync(self, exchange_id):
-        """元宝闪购异步打击: 不等响应, 每 BRAND_INTERVAL_MS 一发, 成功即停。"""
-        from concurrent.futures import ThreadPoolExecutor
-        import threading
+        """元宝闪购 fire-and-forget 连发: 发→不等返回→睡 BRAND_INTERVAL_MS→下一发。
 
+        同一时刻最多 1-2 个在途请求(不并发轰炸 —— 并发 5 发会触发 50008 频控,
+        11-30 实测)。结果由各自线程异步收集, 发枪节奏不受服务端响应影响。
+        """
         results = []
         lock = threading.Lock()
-        stop = threading.Event()
         sent = {"n": 0}
 
         def fire(_):
@@ -1113,43 +1151,38 @@ class XiaocanMiniUser:
                 results.append({"ok": st.get("code") == 0, "code": st.get("code"),
                                 "msg": st.get("msg"), "raw": d})
 
-        def success_found():
-            with lock:
-                return next((r for r in results if r.get("ok")), None)
-
-        log(f"[闪购] 🚀 异步打击: 每 {BRAND_INTERVAL_MS:.0f}ms 一发, "
+        t0 = time.time()
+        log(f"[闪购] 🚀 fire-and-forget 连发: 每 {BRAND_INTERVAL_MS:.0f}ms 一发, "
             f"最多 {BRAND_ATTEMPTS} 发, 不等响应")
-        with ThreadPoolExecutor(max_workers=16) as ex:
-            for i in range(1, BRAND_ATTEMPTS + 1):
-                if stop.is_set():
-                    break
-                ex.submit(fire, i)
-                sent["n"] = i
-                hit = success_found()
-                if hit:
-                    stop.set()
+        for i in range(1, BRAND_ATTEMPTS + 1):
+            threading.Thread(target=fire, args=(i,), daemon=True).start()
+            sent["n"] = i
+            if i < BRAND_ATTEMPTS and BRAND_INTERVAL_MS > 0:
+                time.sleep(BRAND_INTERVAL_MS / 1000)
+        fire_span = (time.time() - t0) * 1000
+        log(f"[闪购] {sent['n']} 包发出, 发枪跨度 {fire_span:.0f}ms")
+        # 收割在途响应(发完后再等: 最后一发 RTT + 余量)
+        deadline = time.time() + 2.0
+        while time.time() < deadline:
+            with lock:
+                if any(r.get("ok") for r in results):
+                    hit = next(r for r in results if r.get("ok"))
                     log(f"🎉 [闪购] 兑换成功! "
                         f"{json.dumps(hit.get('raw'), ensure_ascii=False)[:150]}")
                     return True
-                if i < BRAND_ATTEMPTS:
-                    stop.wait(BRAND_INTERVAL_MS / 1000.0)
-            if not stop.is_set():
-                deadline = time.time() + 3.0
-                while time.time() < deadline:
-                    hit = success_found()
-                    if hit:
-                        log(f"🎉 [闪购] 兑换成功!(延迟回收) "
-                            f"{json.dumps(hit.get('raw'), ensure_ascii=False)[:150]}")
-                        return True
-                    with lock:
-                        if len(results) >= sent["n"]:
-                            break
-                    time.sleep(0.05)
+                if len(results) >= sent["n"]:
+                    break
+            time.sleep(0.05)
         with lock:
+            hit = next((r for r in results if r.get("ok")), None)
             codes = {}
             for r in results:
                 k = r.get("code") if r.get("code") is not None else "ERR"
                 codes[k] = codes.get(k, 0) + 1
+        if hit:
+            log(f"🎉 [闪购] 兑换成功!(延迟回收) "
+                f"{json.dumps(hit.get('raw'), ensure_ascii=False)[:150]}")
+            return True
         log(f"💔 [闪购] {sent['n']} 发全部未成功 | 分布: {codes}")
         # 慢响应兜底(P2-8): 全部未确认成功时查一次元宝余额变化, 判断是否实际兑换成功
         try:
