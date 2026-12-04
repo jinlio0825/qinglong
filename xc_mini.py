@@ -43,7 +43,9 @@ python 标准 requests 的 TLS 指纹会被直接拦截并返回 403 WAF 页面�
 
   XC_BRAND_ENABLE    抢兑开关, 默认开启(true)。填 false 只跑日常不抢兑
 
-  XC_YB_GOODS_ID     元宝闪购要抢的商品, 默认 200 = svip⚡️1元红包(4000元宝)
+  XC_YB_GOODS_ID     元宝闪购要抢的商品, 逗号分隔多档(默认 "200" = svip⚡️1元红包)
+                     例 "200,199,198": 按序尝试, 某档本周已兑过(服务端 quota_limit_reach
+                     或发枪中 code=7)自动跳到下一档; 多档同场次则共用同一次开抢等待
                        可填其他 exchange_id: 199=svip 2元红包(8000)、
                        198=svip 3元红包(12000)、190=vip 1元红包(8000)
                        多个用逗号: "200,199"
@@ -150,8 +152,8 @@ YB_FLASH_ATTEMPTS = int(os.getenv("XC_YB_FLASH_ATTEMPTS", "10"))         # JS �
 YB_FLASH_INTERVAL_MS = int(os.getenv("XC_YB_FLASH_INTERVAL_MS", "300"))  # JS 默认 300
 YB_FLASH_WAIT_MAX_MS = int(os.getenv("XC_YB_FLASH_WAIT_MAX_MS", "180000"))
 
-# 元宝闪购要抢的商品 exchange_id, 默认 200 = svip⚡️1元红包(4000元宝)
-# 可用 XC_YB_GOODS_ID 环境变量覆盖; 也可写多个: "200,199"
+# 元宝闪购要抢的商品 exchange_id, 逗号分隔多档, 按序尝试(某档本周已兑自动跳下一档)
+# 默认 "200" = svip⚡️1元红包(4000元宝); 例: XC_YB_GOODS_ID="200,199,198"
 YB_GOODS_ID = os.getenv("XC_YB_GOODS_ID", "200").strip()
 
 # 转盘抽奖次数任务: true=逐个试探(1~20, 连续3个"参数错误"即停)
@@ -1101,10 +1103,15 @@ class XiaocanMiniUser:
         self._yb_balance_cache = yb_now   # 供慢响应核验
         log(f"[闪购] 目标 {ids} | 当前元宝 {yb_now}")
         items = self.ListYbFlashSaleExchanges()
+        got = False
         for eid in ids:
             item = next((x for x in items if int(x.get("exchange_id") or 0) == eid), None)
             if not item:
                 log(f"[闪购] id={eid} 不在闪购列表中")
+                continue
+            # 本周配额已满(服务端字段, 12-04 实证: 上周兑过的商品此字段=True, 提交则 code=7)
+            if item.get("quota_limit_reach"):
+                log(f"[闪购] id={eid} {item.get('goods_name')} 本周已兑过(配额满), 跳过")
                 continue
             need = int(item.get("community_silk") or 0)
             log(f"[闪购] 目标: {item.get('goods_name')} 需 {need} 元宝")
@@ -1128,13 +1135,14 @@ class XiaocanMiniUser:
                 log(f"[闪购] 等待 {a9:.0f}ms 后提交兑换")
                 time.sleep(a9 / 1000)
             # JS 发枪段: await 串行 attempts 发, 间隔 interval_ms, code=0 即停
-            if self.ExchangeYbGoodsAsync(eid):
+            r = self.ExchangeYbGoodsAsync(eid, item)
+            if r == "got":
+                got = True
                 log(f"🎉 [闪购] 抢到 {item.get('goods_name')}!")
-                return True
-        log("[闪购] 未抢到")
-        return False
+            # "quota"(发枪中才发现本周上限)或 False: 继续尝试下一档
+        return got
 
-    def ExchangeYbGoodsAsync(self, exchange_id):
+    def ExchangeYbGoodsAsync(self, exchange_id, item=None):
         """元宝闪购 —— JS YbFlashSale 发枪段逐行对照移植。
 
         JS 原文(注意: 与大牌不同, 这里是 await 串行, 不是 fire-and-forget):
@@ -1144,6 +1152,9 @@ class XiaocanMiniUser:
             if (ab < a1 && a2 > 0) await sleep(a2);   // a2=interval_ms 默认 300
           }
         attempts 默认 10, interval 默认 300ms, before 默认 200ms。
+
+        返回: "got"=抢到 / "quota"=发枪中撞上周上限(code=7, 停止浪费后续发) /
+              False=其他失败
         """
         for ab in range(1, YB_FLASH_ATTEMPTS + 1):
             d = self.rpc("SilkwormCommunity",
@@ -1154,8 +1165,11 @@ class XiaocanMiniUser:
             code = st.get("code")
             if code == 0:
                 log(f"[闪购] 第{ab}次提交成功")
-                return True
+                return "got"
             log(f"[闪购] 第{ab}次返回: {json.dumps(st, ensure_ascii=False)[:100]}")
+            if code == 7:   # 本周兑换次数上限: 商品档位配额满, 立即停, 换下一档
+                log(f"[闪购] id={exchange_id} 本周配额已满, 停止该档, 尝试下一档")
+                return "quota"
             if ab < YB_FLASH_ATTEMPTS and YB_FLASH_INTERVAL_MS > 0:
                 time.sleep(YB_FLASH_INTERVAL_MS / 1000)
         return False
