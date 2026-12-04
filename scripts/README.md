@@ -1,107 +1,59 @@
-# Qinglong 签到脚本
+# scripts — 普通站点（Cookie / Token / 账密）
 
-**93 个保留站点 · 92 个可运行脚本**（领克缺密钥无法实现）
+45 个不需要微信 code 的站点，全部通过 mock 测试与实测验证。
+无需 YYB，直接配置各自的环境变量即可。
 
-## 用法
-
-把 `scripts/` 下的 `.py` 复制到青龙的 `/ql/data/scripts/`，每站建一条定时任务。
-
-## 依赖
+## 通用依赖
 
 ```bash
-pip3 install requests pycryptodome
+pip3 install requests pycryptodome curl_cffi
 ```
 
-## 站点构成
-
-| 类别 | 数量 | 说明 |
-|---|---:|---|
-| 不需 code | 46 | Cookie / Token / 账密登录 |
-| 需 code | 47 | 走微信小程序，需 YYB 取码 |
-
-合计 93 站，其中 92 站有脚本。
-
-## 环境变量
-
-### 通用
-
-| 变量 | 说明 |
-|---|---|
-| `PLUSPLUS_TOKEN` | PushPlus 推送（可选） |
-| `QYWX_TOKEN` | 企业微信机器人（可选） |
-
-### code 站必需（47 个）
+## 通用推送（可选）
 
 ```
-YYB_BASE = http://192.168.x.x:8000
-YYB_REF  = 1
-YYB_TOKEN = 你的协议令牌（YYB 开启鉴权时）
+PLUSPLUS_TOKEN = <PushPlus token>
+QYWX_TOKEN     = <企业微信机器人 key>
 ```
 
-未配置时脚本直接报错退出，不会回退到任何地址。
+## 各站凭据
 
-### 特定脚本
+凭据获取方式见各脚本头部注释。主要站点：
 
-| 变量 | 脚本 |
-|---|---|
-| `YILI_SECRET` | yili.py |
-| `HUARUNTONG_SECRET` | crv_wx.py |
+| 脚本 | 站点 | 凭据类型 | 备注 |
+|---|---|---|---|
+| china_telecom.py | 中国电信 | token | `.ai/params.md` 有获取方法 |
+| china_unicom.py | 中国联通 | cookie | cookie 约 30 天有效 |
+| china_mobile.py | 移动云盘 | token | |
+| sfsy.py | 顺丰速运 | token | |
+| checkIn_Quark.py | 夸克网盘 | cookie | 金币任务部分需人工（baxia 风控） |
+| SMZDM_checkin.py | 什么值得买 | cookie | |
+| pojie52.py | 吾爱破解 | cookie | |
+| nodeseek 系列 | NodeSeek | cookie | Turnstile 登录需 patchright 续期 |
+| meituan.py | 美团 | — | 6 项活动 |
+| didi.py | 滴滴 | — | 15 项活动 |
+| wps_benefits.py / wps_taskcenter.py | WPS | — | 福利+任务中心 |
+| weread.py | 微信读书 | — | |
+| iqiyi.py | 爱奇艺 | cookie | |
+| epic.py | Epic | — | 免费游戏领取 |
+| skyland.py | 森空岛 | token | |
+| dewu.py | 得物 | — | |
+| xiaoheihe.py | 小黑盒 | cookie | |
 
-## 状态说明
+其余站点均为品牌会员小程序（奶茶/零售/家电等），账号在对应 App/小程序内注册。
 
-| 标记 | 含义 |
-|---|---|
-| ✅ | 实测签到成功 |
-| ⚠️ | 脚本可运行，但需账号注册或额外条件 |
-| ❌ | 上游接口已失效，脚本保留但大概率跑不通 |
+## 特殊凭据
 
-### code 站实测状态
-
-**✅ 跑通（14 站）**
-
-voolga（敷尔佳）、xinchoyin（心相印）、purcotton（全棉时代）、
-tencentmap（腾讯地图）、ctrip（携程）、chinamacro（万家乐）、
-faw_toyota（一汽丰田）、dongfeng_nissan（东风日产）、
-gac_toyota（广汽丰田）、baiwucha（白雾茶）、mawuwang（马伍旺）
-
-其余 33 站的失败原因见下方「已知问题」。
-
-**⚠️ 需额外条件**
-
-- `mi_community.py` 小米社区 — 需真机登录一次生成首登票据
-- `yeye_bupaocha.py` 爷爷不泡茶 — 签到成功但判定逻辑有误
-- `myfoodie.py` 麦富迪 — 需先注册会员
-
-**❌ 接口已失效**
-
-| 脚本 | 站点 | 原因 |
+| 变量 | 脚本 | 说明 |
 |---|---|---|
-| haagendazs.py | 哈根达斯 | 域名超时 |
-| durex.py | 杜蕾斯 | 域名超时 |
-| ambp.py | 安慕希 | 腾讯 WAF 拦截 |
-| auntea_jenny.py | 沪上阿姨 | 接口缺参数 |
-| taose.py | 桃色 | 登录接口已变 |
-| qualcomm_fans.py | 骁龙骁友会 | 第三方服务下线 |
-| yili.py | 伊利 | 接口方法不存在 |
-| heytea.py | 喜茶 | 登录接口是推测的（401） |
-| haidilao.py | 海底捞 | 登录需 openId 而非 code |
-| mixue.py | 蜜雪冰城 | 签到被版本闸门拦截 |
-| yihetang.py | 益禾堂 | 兑吧混淆方案变更 |
-
-## 缓存
-
-部分脚本在 `~/Documents/写代码/` 缓存 token。
-
-**换微信号后必须清空该目录**，否则会读到旧会话导致误判：
-
-```bash
-rm -f ~/Documents/写代码/*.json
-```
+| `HUARUNTONG_SECRET` | crv_wx.py | 华润通接口签名密钥（抓包获取） |
 
 ## 定时建议
 
-错峰执行，相邻任务间隔 ≥3 分钟，避免同时取码触发 YYB 限流。
+- 各站错峰，间隔 ≥1 分钟
+- cookie 型站点（联通/SMZDM/52破解等）留意有效期，失效需重新抓
 
-## 免责声明
+## 与 code_scripts 的区别
 
-仅用于技术学习，请勿用于商业用途。使用风险自负。
+本目录所有脚本**不需要微信 code**：凭据直接来自抓包或账密，
+可完全脱离微信环境在青龙跑。code_scripts/ 则依赖 YYB 取码服务。
