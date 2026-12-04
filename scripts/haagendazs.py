@@ -77,7 +77,7 @@ PROXY_FETCH_INTERVAL = 3
 ENABLE_DIRECT_FALLBACK = True
 REQUEST_TIMEOUT = 30
 
-BASE_URL = "https://hgds-crm.myaiwecom.com/api/wxapp"
+BASE_URL = os.getenv("HAGENDAZZ_BASE", "https://hgds-crm.myaiwecom.com/api/wxapp")
 LOGIN_URL = f"{BASE_URL}/login"  # ⚠️ 推断接口
 CHECK_TOKEN_URL = f"{BASE_URL}/check/token"
 MEMBER_DETAIL_URL = f"{BASE_URL}/member/getMemberDetail"

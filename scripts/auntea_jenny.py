@@ -560,7 +560,7 @@ def login_by_code(server: str, code: str, proxies: Dict[str, str] | None) -> Tup
         data = qmai_request(
             "POST",
             LOGIN_URL,
-            {"code": code, "eVersion": "1.0", "brandId": BRAND_ID},
+            {"code": code, "eVersion": "1.0", "appid": APPID},
             proxies=proxies,
             server=server,
         )
