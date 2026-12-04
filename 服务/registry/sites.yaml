@@ -1,0 +1,2398 @@
+# 站点注册表 —— 唯一数据源
+# 字段定义见 服务/docs/RULES.md §2
+# 修改后必须运行: python 服务/registry/build.py
+#
+# auth：code/token/cookie/password/qrcode/client/appid/refreshtoken/none
+# code_source：local（本地 code 服务）/ yyb（第三方取码）/ none
+
+version: 1
+updated: 2026-11-30
+
+sites:
+
+  - id: sf_express
+    name: 顺丰速运
+    category: B
+    status: adapted
+    auth: [token]
+    difficulty: 5
+    activities: [签到, 连签, 任务, 分享, 抽奖, 兑换, 会员, 领券, 积分]
+    local_script: sfsy.py
+
+  - id: quark
+    name: 夸克网盘
+    category: C
+    status: adapted
+    auth: [cookie]
+    difficulty: 4
+    activities: [签到, 连签, 任务, 浏览]
+    local_script: checkIn_Quark.py
+    notes: PC 端 baxia 设备风控，需移动端签名
+
+  - id: mcloud
+    name: 移动云盘
+    category: C
+    status: adapted
+    auth: [token]
+    difficulty: 5
+    activities: [签到, 连签, 任务, 浏览, 答题, 分享, 抽奖, 兑换, 会员, 红包, 积分]
+    local_script: 移动全任务.py
+
+  - id: pojie52
+    name: 吾爱破解
+    category: E
+    status: adapted
+    auth: [cookie]
+    difficulty: 1
+    activities: [签到, 任务, 浏览, 兑换, 积分]
+    local_script: 52破解签到.py
+
+  - id: china_telecom
+    name: 中国电信
+    category: F
+    status: adapted
+    auth: [password]
+    difficulty: 3
+    activities: [签到, 连签, 任务, 浏览, 分享, 抽奖, 兑换, 会员, 领券, 积分]
+    local_script: 电信全任务.py
+
+  - id: china_unicom
+    name: 中国联通
+    category: F
+    status: adapted
+    auth: [password]
+    difficulty: 5
+    activities: [签到, 连签, 任务, 浏览, 分享, 抽奖, 兑换, 会员, 领券, 红包, 现金, 积分, 农场养成, 步数上报]
+    local_script: 联通全套任务本.py
+
+  - id: smzdm
+    name: 什么值得买
+    category: G
+    status: adapted
+    auth: [token, cookie]
+    difficulty: 5
+    activities: [签到, 连签, 补签, 任务, 浏览, 抽奖, 会员, 领券, 积分]
+    local_script: SMZDM_checkin.py
+
+  - id: faw_toyota
+    name: 一汽丰田丰享汇
+    category: B
+    status: todo
+    appid: wxdc0171c19d8ff575
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 会员, 积分]
+    source:
+      - 采集/code-collection-share/code/待测试/一汽丰田丰享汇_code版.py
+
+  - id: dongfeng_nissan
+    name: 东风日产人车生活
+    category: B
+    status: todo
+    appid: wxe3fd49854884240e
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 成长值]
+    source:
+      - 采集/code-collection-share/code/待测试/东风日产人车生活_code版.py
+
+  - id: csair
+    name: 南方航空
+    category: B
+    status: adapted
+    auth: [token]
+    difficulty: 2
+    activities: [签到, 任务, 会员]
+    local_script: 服务/sites/csair.py
+    notes: 已适配，20 项测试通过
+
+  - id: ly_tongcheng
+    name: 同程旅行
+    category: B
+    status: adapted
+    auth: [token]
+    difficulty: 2
+    activities: [签到, 连签, 补签, 任务, 浏览, 兑换, 现金, 积分]
+    local_script: 服务/sites/ly_tongcheng.py
+    notes: 已适配，18 项测试通过
+
+  - id: niu
+    name: 小牛电动
+    category: B
+    status: adapted
+    auth: [password]
+    difficulty: 3
+    activities: [答题, 分享, 积分]
+    local_script: 服务/sites/xniu.py
+    notes: 无签到接口，仅有社区互动；互动默认关闭需设 XNIU_DO=1，21 项测试通过
+
+  - id: gac_toyota
+    name: 广汽丰田新能源
+    category: B
+    status: todo
+    appid: wxd8a42d1c0c59c15d
+    auth: [code]
+    code_source: local
+    difficulty: 3
+    activities: [签到, 连签]
+    source:
+      - 采集/code-collection-share/code/待测试/广汽丰田新能源_code版.py
+
+  - id: ctrip
+    name: 携程
+    category: B
+    status: todo
+    appid: wx0e6ed4f51db9d078
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 任务, 会员, 积分]
+    source:
+      - 采集/code-collection-share/code/待测试/携程会员_code版.py
+
+  - id: zeekr
+    name: 极氪
+    category: B
+    status: adapted
+    auth: [token]
+    difficulty: 1
+    activities: [签到, 任务, 抽奖, 积分, 步数上报]
+    local_script: 服务/sites/zeekr.py
+    notes: 已适配，H5签名+6层编码，27 项测试通过
+
+  - id: didi
+    name: 滴滴
+    category: B
+    status: adapted
+    auth: [token]
+    difficulty: 1
+    activities: [签到, 气泡领奖, 任务接领, 阶梯奖励, 瓜分, 领券, 神券签到, 神券领券, 天降券, 神券抽奖, 会员权益, 等级礼券, 领权益, 行程意外险, 周三折上折]
+    local_script: 服务/sites/didi.py
+    notes: 已适配，26 项测试通过
+
+  - id: meituan
+    name: 美团
+    category: B
+    status: adapted
+    auth: [token]
+    difficulty: 1
+    activities: [签到, 三餐米粒, 神券抢券, 分享卡, 领分享红包, 红包抽奖]
+    local_script: 服务/sites/meituan.py
+    notes: 已适配，19 项测试通过
+
+  - id: tencent_map
+    name: 腾讯地图
+    category: B
+    status: todo
+    appid: wx7643d5f831302ab0
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 现金]
+    source:
+      - 采集/code-collection-share/code/待测试/腾讯地图_code版.py
+
+  - id: lynkco
+    name: 领克
+    category: B
+    status: todo
+    auth: [token]
+    difficulty: 3
+    activities: [签到, 连签, 任务, 分享, 积分, 步数上报]
+
+  - id: wps_task
+    name: WPS任务中心
+    category: C
+    status: adapted
+    auth: [client]
+    difficulty: 4
+    activities: [签到, 抽奖]
+    local_script: 服务/sites/wps_taskcenter.py
+    notes: 已适配，RSA+AES双加密，21 项测试通过
+
+  - id: wps_benefits
+    name: WPS天天领福利
+    category: C
+    status: adapted
+    auth: [token]
+    difficulty: 1
+    activities: [签到, 任务, 抽奖, 会员, 步数上报]
+    local_script: 服务/sites/wps_benefits.py
+    notes: 已适配，三段式流程，23 项测试通过
+
+  - id: wps_main
+    name: WPS签到抽奖
+    category: C
+    status: merged
+    auth: [client]
+    difficulty: 4
+    activities: [签到, 任务, 抽奖, 步数上报]
+    merged_into: wps_task
+    notes: 签到抽奖是「天天领福利」与「任务中心」两个页面的组合入口，已并入 WPS任务中心
+
+  - id: weread
+    name: 微信读书
+    category: C
+    status: adapted
+    auth: [token, cookie]
+    difficulty: 1
+    activities: [签到, 连签, 任务, 抽奖, 兑换, 现金]
+    local_script: 服务/sites/weread.py
+    notes: 已适配，22 项测试通过
+
+  - id: iqiyi
+    name: 爱奇艺
+    category: C
+    status: adapted
+    auth: [cookie]
+    difficulty: 2
+    activities: [签到, 任务, 抽奖, 预约]
+    local_script: 服务/sites/iqiyi.py
+    notes: 原标难度4有误，实为标准 Cookie，23 项测试通过
+
+  - id: banana_video
+    name: 香蕉视频
+    category: C
+    status: adapted
+    auth: [qrcode]
+    difficulty: 2
+    activities: [签到, 任务, 现金, 看广告, 积分]
+    local_script: 服务/sites/banana.py
+    notes: 已适配，原标「扫码」有误实为账密，16 项测试通过
+
+  - id: shuyi_tea
+    name: 书亦烧仙草
+    category: D
+    status: todo
+    appid: wxa778c3d895442625
+    auth: [code]
+    code_source: local
+    difficulty: 4
+    activities: [签到, 积分]
+    notes: 滑块 OCR+AES-ECB，难度高
+    source:
+      - 采集/code-collection-share/code/待测试/书亦烧仙草_code版.py
+
+  - id: haagen_dazs
+    name: 哈根达斯
+    category: D
+    status: todo
+    appid: wx3656c2a2353eb377
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 会员, 积分]
+    source:
+      - 采集/code-collection-share/code/待测试/哈根达斯_code版.py
+
+  - id: heytea
+    name: 喜茶
+    category: D
+    status: todo
+    appid: wx696a42df4f2456d3
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 任务, 会员, 积分]
+    notes: 登录接口为推断，未经真机验证，接入前需抓包
+    source:
+      - 采集/code-collection-share/code/待测试/喜茶_code版.py
+
+  - id: tastien
+    name: 塔斯汀
+    category: D
+    status: todo
+    appid: wx557473f23153a429
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 任务, 会员, 积分]
+    source:
+      - 采集/code-collection-share/code/待测试/塔斯汀_code版.py
+
+  - id: naixue
+    name: 奈雪的茶
+    category: D
+    status: adapted
+    auth: [token]
+    difficulty: 1
+    activities: [签到, 连签]
+    local_script: 服务/sites/naixue.py
+    notes: 已适配，mock 分支测试通过
+
+  - id: linli
+    name: 林里
+    category: D
+    status: adapted
+    auth: [token]
+    difficulty: 3
+    activities: [签到, 积分]
+    local_script: 服务/sites/linli.py
+    notes: 已适配，AES-GCM+YYB取码，23 项测试通过
+
+  - id: auntie_shanghai
+    name: 沪上阿姨
+    category: D
+    status: todo
+    appid: wxd92a2d29f8022f40
+    auth: [code]
+    code_source: local
+    difficulty: 3
+    activities: [签到, 积分]
+    source:
+      - 采集/code-collection-share/code/待测试/沪上阿姨_code版.py
+
+  - id: haidilao
+    name: 海底捞
+    category: D
+    status: todo
+    appid: wx1ddeb67115f30d1a
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 会员, 积分, 成长值]
+    source:
+      - 采集/code-collection-share/code/待测试/海底捞_code版.py
+
+  - id: yeye_tea
+    name: 爷爷不泡茶
+    category: D
+    status: todo
+    appid: wx3423ef0c7b7f19af
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 连签, 任务, 会员, 积分]
+    source:
+      - 采集/code-collection-share/code/待测试/爷爷不泡茶_code版.py
+
+  - id: baiwu_tea
+    name: 白雾茶
+    category: D
+    status: todo
+    appid: wxafec6f8422cb357b
+    auth: [code]
+    code_source: local
+    difficulty: 3
+    activities: [签到, 积分]
+    source:
+      - 采集/code-collection-share/code/待测试/白雾茶_code版.py
+
+  - id: yihotang
+    name: 益禾堂
+    category: D
+    status: todo
+    appid: wx4080846d0cec2fd5
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 浏览, 兑换, 会员, 领券]
+    notes: 混淆 JS + duiba 还原
+    source:
+      - 采集/code-collection-share/code/可用/益禾堂_code版.py
+
+  - id: juewei
+    name: 绝味鸭脖
+    category: D
+    status: todo
+    appid: wxf6ec04edb4802bec
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 连签]
+    source:
+      - 采集/code-collection-share/code/待测试/绝味鸭脖_code版.py
+
+  - id: panggelia
+    name: 胖哥俩
+    category: D
+    status: todo
+    appid: wxe61905cae01a6c7d
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 连签, 领券, 现金, 积分]
+    source:
+      - 采集/code-collection-share/code/待测试/胖哥俩_code版.py
+
+  - id: mixue
+    name: 蜜雪冰城
+    category: D
+    status: todo
+    appid: wx7696c66d2245d107
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 连签, 任务, 积分]
+    source:
+      - 采集/code-collection-share/code/待测试/蜜雪冰城_code版.py
+
+  - id: dominos
+    name: 达美乐
+    category: D
+    status: todo
+    appid: wx887bf6ad752ca2f3
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [任务, 分享, 抽奖, 领券]
+    source:
+      - 采集/code-collection-share/code/待测试/达美乐_code版.py
+
+  - id: chagee
+    name: 霸王茶姬
+    category: D
+    status: adapted
+    auth: [appid]
+    difficulty: 1
+    activities: [签到, 连签, 积分]
+    local_script: 服务/sites/bwtea.py
+    notes: 已适配，mock 分支测试通过
+
+  - id: mawuwang
+    name: 马伍旺饮料厂
+    category: D
+    status: todo
+    appid: wxc1381dc6f2213b72
+    auth: [code]
+    code_source: local
+    difficulty: 3
+    activities: [签到, 连签, 积分]
+    source:
+      - 采集/code-collection-share/code/待测试/马伍旺饮料厂_code版.py
+
+  - id: mcdonalds
+    name: 麦当劳
+    category: D
+    status: adapted
+    auth: [token]
+    difficulty: 1
+    activities: [签到, 抽奖, 领券, 积分]
+    local_script: 服务/sites/maimen.py
+    notes: 已适配 MCP 协议，28 项测试通过
+
+  - id: opposhop
+    name: OPPO商城
+    category: F
+    status: todo
+    appid: wxe705c556754a1de2
+    auth: [code]
+    code_source: local
+    difficulty: 5
+    activities: [签到, 连签, 任务, 浏览, 分享, 抽奖, 会员, 预约, 领券, 积分, 成长值]
+    source:
+      - 采集/code-collection-share/code/待测试/OPPO会员中心_code版.py
+
+  - id: yili
+    name: 伊利
+    category: F
+    status: todo
+    appid: wx650bdff059f63f5b
+    auth: [code]
+    code_source: local
+    difficulty: 3
+    activities: [签到, 任务, 抽奖, 会员, 积分]
+    source:
+      - 采集/code-collection-share/code/可用/伊利QQ星_code版.py
+
+  - id: miniso
+    name: 名创优品
+    category: F
+    status: adapted
+    auth: [token]
+    difficulty: 3
+    activities: [签到, 连签, 任务, 浏览, 积分]
+    local_script: 服务/sites/miniso.py
+    notes: 已适配，AES-CBC+双签名，26 项测试通过
+
+  - id: junpinhui
+    name: 君品荟
+    category: F
+    status: todo
+    appid: wx489f950decfeb93e
+    auth: [code]
+    code_source: local
+    difficulty: 4
+    activities: [签到, 任务, 答题, 分享, 会员, 积分, 农场养成]
+    source:
+      - 采集/code-collection-share/code/待测试/君品荟_code版.py
+
+  - id: mi_community
+    name: 小米社区
+    category: F
+    status: todo
+    appid: wx240a4a764023c444
+    auth: [code]
+    code_source: local
+    difficulty: 5
+    activities: [签到, 任务, 积分, 成长值]
+    notes: 账密登录有封号风险
+    source:
+      - 采集/code-collection-share/code/待测试/小米社区_code版.py
+
+  - id: skyland
+    name: 森空岛
+    category: F
+    status: adapted
+    auth: [token]
+    difficulty: 2
+    activities: [签到, 任务, 积分]
+    local_script: 服务/sites/skyland.py
+    notes: 原标难度5有误，实为 token#dId 两字段，25 项测试通过
+
+  - id: hisense
+    name: 海信
+    category: F
+    status: todo
+    appid: wx3b97b20380656267
+    auth: [code]
+    code_source: local
+    difficulty: 3
+    activities: [签到, 任务, 兑换, 会员, 积分, 成长值]
+    source:
+      - 采集/code-collection-share/code/待测试/海信_code版.py
+
+  - id: heilan
+    name: 海澜之家
+    category: F
+    status: adapted
+    auth: [client]
+    difficulty: 2
+    activities: [签到, 连签, 任务, 浏览, 答题, 宝箱]
+    local_script: 服务/sites/heilan.py
+    notes: 原标「客户端凭据」有误，仅需 union_id，22 项测试通过
+
+  - id: snapdragon
+    name: 骁龙骁友会
+    category: F
+    status: todo
+    appid: wx026c06df6adc5d06
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 任务, 抽奖]
+    source:
+      - 采集/code-collection-share/code/待测试/骁龙骁友会_code版.py
+
+  - id: longfor
+    name: 龙湖天街
+    category: F
+    status: adapted
+    auth: [token]
+    difficulty: 2
+    activities: [签到, 连签, 任务, 抽奖, 会员, 积分, 成长值]
+    local_script: 服务/sites/longfor.py
+    notes: 原标难度5有误，仅需 token，21 项测试通过
+
+  - id: kinder
+    name: vx健达福利社
+    category: F
+    status: adapted
+    auth: [token]
+    difficulty: 1
+    activities: [签到, 任务, 抽奖, 积分]
+    local_script: 服务/sites/kinder.py
+    notes: 已适配，mock 分支测试通过
+
+  - id: nissin
+    name: vx日清体验馆
+    category: F
+    status: adapted
+    auth: [token]
+    difficulty: 1
+    activities: [签到, 任务, 抽奖, 积分]
+    local_script: 服务/sites/nissin.py
+    notes: 已适配，mock 分支测试通过
+
+  - id: haitian
+    name: vx海天美味馆
+    category: F
+    status: adapted
+    auth: [token]
+    difficulty: 1
+    activities: [签到, 任务, 抽奖, 兑换, 积分]
+    local_script: 服务/sites/haday.py
+    notes: 已适配，mock 分支测试通过
+
+  - id: jlc
+    name: 嘉立创
+    category: F
+    status: adapted
+    auth: [token]
+    difficulty: 1
+    activities: [签到, 任务, 兑换, 领券, 积分]
+    local_script: 服务/sites/jlc.py
+    notes: 已适配，mock 分支测试通过
+
+  - id: dewu_forest
+    name: 得物森林
+    category: F
+    status: adapted
+    auth: [token]
+    difficulty: 1
+    activities: [签到, 任务, 分享, 农场养成]
+    local_script: 服务/sites/dewu.py
+    notes: 已适配，签名与多凭据 27 项测试通过
+
+  - id: jindian
+    name: 金典
+    category: F
+    status: adapted
+    auth: [token]
+    difficulty: 1
+    activities: [签到, 积分]
+    local_script: 服务/sites/jindian.py
+    notes: 已适配，mock 分支测试通过
+
+  - id: nestle
+    name: 雀巢
+    category: F
+    status: adapted
+    auth: [token]
+    difficulty: 1
+    activities: [签到, 任务, 会员, 现金, 积分]
+    local_script: 服务/sites/nestle.py
+    notes: 已适配，mock 分支测试通过
+
+  - id: kuka
+    name: 顾家家居
+    category: F
+    status: adapted
+    auth: [appid]
+    difficulty: 1
+    activities: [签到, 用户信息, 文章列表, 点赞, 收藏, 分享, 互动积分]
+    local_script: 服务/sites/kuka.py
+    notes: 已适配，mock 分支测试通过
+
+  - id: macro
+    name: 万家乐
+    category: F
+    status: todo
+    appid: wx07b7a339bb2cf065
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 会员]
+    source:
+      - 采集/code-collection-share/code/待测试/万家乐会员俱乐部_code版.py
+
+  - id: purcotton
+    name: 全棉时代
+    category: F
+    status: todo
+    appid: wxdfcaa44b1aa891a7
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 任务, 浏览, 积分, 农场养成]
+    source:
+      - 采集/code-collection-share/code/待测试/全棉时代_code版.py
+
+  - id: cr_yipiaoda
+    name: 华润壹票达
+    category: F
+    status: todo
+    appid: wx70c418a86bc52a9f
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 连签]
+    source:
+      - 采集/code-collection-share/code/待测试/一票达_code版.py
+
+  - id: gujing
+    name: 古井贡酒
+    category: F
+    status: todo
+    appid: wxba9855bdb1a45c8e
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 抽奖, 会员, 红包, 积分]
+    source:
+      - 采集/code-collection-share/code/待测试/古井贡酒_code版.py
+
+  - id: fuerjia
+    name: 敷尔佳
+    category: F
+    status: todo
+    appid: wx7ff0b3a99cb13b43
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 积分]
+    source:
+      - 采集/code-collection-share/code/待测试/敷尔佳_code版.py
+
+  - id: durex
+    name: 杜蕾斯
+    category: F
+    status: todo
+    appid: wxe11089c85860ec02
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 会员, 积分]
+    notes: 登录接口为推断，未经真机验证，接入前需抓包
+    source:
+      - 采集/code-collection-share/code/待测试/杜蕾斯会员中心_code版.py
+
+  - id: jissbon
+    name: 杰士邦安心
+    category: F
+    status: todo
+    appid: wx9a2dc52c95994011
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 任务, 分享, 积分]
+    notes: 登录接口为推断，未经真机验证，接入前需抓包
+    source:
+      - 采集/code-collection-share/code/待测试/杰士邦安心福利社_code版.py
+
+  - id: bosideng
+    name: 波司登
+    category: F
+    status: todo
+    appid: wx3f8f90e766e5c545
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 连签, 积分]
+    source:
+      - 采集/code-collection-share/code/待测试/波司登_code版.py
+
+  - id: xtep
+    name: 特步
+    category: F
+    status: todo
+    appid: wx12e1cb3b09a0e6f0
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 会员, 积分]
+    source:
+      - 采集/code-collection-share/code/待测试/特步_code版.py
+
+  - id: tomato_king
+    name: 统一茄皇的家-第五期
+    category: F
+    status: adapted
+    auth: [token]
+    difficulty: 2
+    activities: [任务, 分享, 现金, 农场养成]
+    local_script: 服务/sites/tomato_king.py
+    notes: 已适配，20 项测试通过
+
+  - id: midea_meiju
+    name: 美的美居
+    category: F
+    status: todo
+    appid: wxb12ff482a3185e46
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 连签]
+    source:
+      - 采集/code-collection-share/code/待测试/美的美居_code版.py
+
+  - id: midea
+    name: 美的会员
+    category: F
+    status: adapted
+    auth: [cookie]
+    difficulty: 1
+    activities: [签到, 会员, 积分, 成长值]
+    local_script: 服务/sites/midea.py
+    notes: 已适配，mock 分支测试通过
+
+  - id: winona
+    name: 薇诺娜
+    category: F
+    status: todo
+    appid: wx250394ab3f680bfa
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 连签, 任务, 浏览, 分享, 积分, 农场养成]
+    source:
+      - 采集/code-collection-share/code/待测试/薇诺娜_code版.py
+
+  - id: guyu
+    name: 谷雨
+    category: F
+    status: todo
+    appid: wxda948f3be0afc375
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 积分]
+    source:
+      - 采集/code-collection-share/code/待测试/谷雨_code版.py
+
+  - id: decathlon
+    name: 迪卡侬
+    category: F
+    status: todo
+    appid: wxdbc3f1ac061903dd
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 积分]
+    source:
+      - 采集/code-collection-share/code/待测试/迪卡侬_code版.py
+
+  - id: changhong
+    name: 长虹美菱
+    category: F
+    status: todo
+    appid: wx36c3413e8fe39263
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到]
+    source:
+      - 采集/code-collection-share/code/待测试/长虹美菱_code版.py
+
+  - id: snowbeer
+    name: 雪花
+    category: F
+    status: todo
+    appid: wx13c6d1dffe3b32ec
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 积分]
+    source:
+      - 采集/code-collection-share/code/待测试/雪花_code版.py
+
+  - id: myfoodie
+    name: 麦富迪
+    category: F
+    status: todo
+    appid: wx278a2ed79c5182f8
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 会员]
+    source:
+      - 采集/code-collection-share/code/待测试/麦富迪_code版.py
+
+  - id: ambp
+    name: 安慕希
+    category: F
+    status: todo
+    appid: wxf2a6206f7e2fd712
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 积分]
+    source:
+      - 采集/code-collection-share/code/待测试/安慕希_code版.py
+
+  - id: xxh
+    name: 心相印
+    category: F
+    status: todo
+    appid: wxfc766f1e9a63b01f
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 连签, 积分]
+    source:
+      - 采集/code-collection-share/code/可用/心相印_code版.py
+
+  - id: xiaoheihe
+    name: 小黑盒
+    category: F
+    status: adapted
+    auth: [qrcode]
+    difficulty: 2
+    activities: [签到, 任务, 浏览, 分享]
+    local_script: 服务/sites/xiaoheihe.py
+    notes: 已适配，依赖外部 hkey 服务，21 项测试通过
+
+  - id: mobil
+    name: 美孚臻享俱乐部
+    category: F
+    status: todo
+    appid: wx46f9572cac706c22
+    auth: [code]
+    code_source: local
+    difficulty: 3
+    activities: [签到, 任务, 会员]
+    source:
+      - 采集/code-collection-share/code/待测试/美孚臻享俱乐部_code版.py
+
+  - id: crt_999
+    name: 华润通999答题
+    category: F
+    status: adapted
+    auth: [token]
+    difficulty: 1
+    activities: [任务, 答题]
+    local_script: 服务/sites/crv_999.py
+    notes: 已适配，mock 分支测试通过
+
+  - id: crt_ole
+    name: 华润通Ole
+    category: F
+    status: adapted
+    auth: [token]
+    difficulty: 1
+    activities: [签到, 任务]
+    local_script: 服务/sites/crv_ole.py
+    notes: 已适配，mock 分支测试通过
+
+  - id: crt_wx
+    name: 华润通微信版
+    category: F
+    status: adapted
+    auth: [token]
+    difficulty: 1
+    activities: [签到, 任务]
+    local_script: 服务/sites/crv_wx.py
+    notes: 已适配，加密链路 21 项测试通过
+
+  - id: crt_wenti
+    name: 华润通文体未来荟
+    category: F
+    status: todo
+    appid: wx020209beec4251e0
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 任务, 会员, 积分]
+    source:
+      - 采集/code-collection-share/code/待测试/华润通文体未来荟_code版.py
+
+  - id: epic
+    name: Epic免费游戏
+    category: G
+    status: adapted
+    auth: [none]
+    difficulty: 1
+    activities: [抽奖]
+    local_script: 服务/sites/epic.py
+    notes: 已适配，无需凭据，28 项测试通过
+
+  - id: colorful
+    name: 七彩虹
+    category: H
+    status: adapted
+    auth: [token]
+    difficulty: 2
+    activities: [签到, 连签, 任务, 抽奖, 会员, 积分]
+    local_script: 服务/sites/colorful.py
+    notes: 已适配，28 项测试通过
+
+  - id: ninebot
+    name: 九号出行
+    category: H
+    status: adapted
+    auth: [none]
+    difficulty: 1
+    activities: [签到, 连签]
+    local_script: 服务/sites/ninebot.py
+    notes: 已适配，mock 分支测试通过
+
+  - id: instax
+    name: 富士 instax
+    category: H
+    status: todo
+    appid: wx3cb572fbf3aa30c8
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 任务, 抽奖, 积分]
+    source:
+      - 采集/code-collection-share/code/待测试/富士instax_code版.py
+
+  - id: taose
+    name: 桃色
+    category: H
+    status: todo
+    appid: wxa11d535651f0f097
+    auth: [code]
+    code_source: local
+    difficulty: 2
+    activities: [签到, 积分]
+    notes: 登录接口为推断，未经真机验证，接入前需抓包
+    source:
+      - 采集/code-collection-share/code/待测试/桃色_code版.py
+
+  - id: lenovo
+    name: 联想
+    category: H
+    status: adapted
+    auth: [client]
+    difficulty: 4
+    activities: [签到, 任务]
+    local_script: 服务/sites/lenovo.py
+    notes: 已适配，20 项测试通过
+
+  - id: erke
+    name: 鸿星尔克
+    category: H
+    status: adapted
+    auth: [client]
+    difficulty: 4
+    activities: [签到, 任务, 积分]
+# ============================================================
+# 已剔除（status: dropped）—— 审核后决定不做，保留记录以便追溯
+# 作用：重跑扫描时这些站点会被过滤掉，不会复活
+# ============================================================
+    local_script: 服务/sites/erke.py
+    notes: 已适配，MD5签名，21 项测试通过
+
+  - id: drop_001
+    name: Freenom
+    category: B
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 免费域名服务已停止注册，且非出行类
+
+  - id: drop_002
+    name: PassNAT
+    category: B
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 内网穿透工具，无积分价值
+
+  - id: drop_003
+    name: T3打车
+    category: B
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 打车券价值低，风控严
+
+  - id: drop_004
+    name: vx好奇车生活
+    category: B
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 积分仅换周边，变现差
+
+  - id: drop_005
+    name: 多娇江山
+    category: B
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 地方政务 App，无实际权益
+
+  - id: drop_006
+    name: 成都地铁
+    category: B
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 仅积分，无兑换物
+
+  - id: drop_007
+    name: 江淮卡友
+    category: B
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 商用车 App，受众不符
+
+  - id: drop_008
+    name: 摩托范
+    category: B
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 积分价值低
+
+  - id: drop_009
+    name: 33台词
+    category: C
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 影视素材站，非网盘会员类
+
+  - id: drop_010
+    name: Mimotion
+    category: C
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 步数同步工具，非会员权益
+
+  - id: drop_011
+    name: 咪咕音乐
+    category: C
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 会员权益弱，脚本不稳定
+
+  - id: drop_012
+    name: 哔哩哔哩
+    category: C
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: Cookie 时效短，维护成本高
+
+  - id: drop_013
+    name: 天翼云盘
+    category: C
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 账密 RSA，风控严
+
+  - id: drop_014
+    name: 无影云电脑
+    category: C
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 签到无实质奖励
+
+  - id: drop_015
+    name: 智能电视
+    category: C
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 论坛积分，价值低
+
+  - id: drop_016
+    name: 有道词典
+    category: C
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 签到奖励可忽略
+
+  - id: drop_017
+    name: 牛牛短剧
+    category: C
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 内容站，权益弱
+
+  - id: drop_018
+    name: 百度网盘
+    category: C
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 风控严，签到收益低
+
+  - id: drop_019
+    name: 阿里云盘
+    category: C
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 签到仅容量，价值有限
+
+  - id: drop_020
+    name: vx仰韶会员俱乐部
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 积分仅换酒类，受众不符
+
+  - id: drop_021
+    name: vx毛铺草本荟
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 同上
+
+  - id: drop_022
+    name: vx麦斯威尔福利社
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 积分价值低
+
+  - id: drop_023
+    name: 一点万象
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 商场积分，需客户端凭据
+
+  - id: drop_024
+    name: 上海杨浦
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 地方政务号，权益弱
+
+  - id: drop_025
+    name: 且悠
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 小众品牌，积分价值低
+
+  - id: drop_026
+    name: 东呈
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 酒店积分，兑换门槛高
+
+  - id: drop_027
+    name: 丸雅臻选
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 小众品牌
+
+  - id: drop_028
+    name: 丽宝乐园
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 需客户端凭据，成本高
+
+  - id: drop_029
+    name: 丽影云街
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 需客户端凭据，成本高
+
+  - id: drop_030
+    name: 云筑工匠
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 建筑行业号，受众不符
+
+  - id: drop_031
+    name: 享玩游戏
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 游戏平台，积分价值低
+
+  - id: drop_032
+    name: 京东999任务
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 需客户端凭据，成本高
+
+  - id: drop_033
+    name: 兴攀农场
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 农场养成，见效慢
+
+  - id: drop_034
+    name: 冲刺鸭云打印
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 打印券价值低
+
+  - id: drop_035
+    name: 厚工坊
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 酒类，受众不符
+
+  - id: drop_036
+    name: 图虫
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 摄影社区，积分价值低
+
+  - id: drop_037
+    name: 好游快爆
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 需扫码，无法无人值守
+
+  - id: drop_038
+    name: 媓钻
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 护肤品小众品牌
+
+  - id: drop_039
+    name: 小天鹅
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 与美的重复，取美的即可
+
+  - id: drop_040
+    name: 小米猫
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 积分价值低
+
+  - id: drop_041
+    name: 小胖农场
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 农场养成，见效慢
+
+  - id: drop_042
+    name: 库街区
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 游戏社区，积分价值低
+
+  - id: drop_043
+    name: 影视飓风
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 内容周边，价值低
+
+  - id: drop_044
+    name: 微博
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: Cookie 时效极短，维护成本高
+
+  - id: drop_045
+    name: 快手极速版
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 看视频任务重，账号风控
+
+  - id: drop_046
+    name: 戴可思
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 母婴小众品牌
+
+  - id: drop_047
+    name: 拓路者
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 户外小众品牌
+
+  - id: drop_048
+    name: 拼多多果园
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 风控 54002 硬限制，无法绕过
+
+  - id: drop_049
+    name: 无根博士
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 小众品牌
+
+  - id: drop_050
+    name: 林痣晴
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 极小众品牌，权益不明
+
+  - id: drop_051
+    name: 植物星球
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 绿星币价值低
+
+  - id: drop_052
+    name: 植白说
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 小众品牌
+
+  - id: drop_053
+    name: 橘子樱桃
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 小众品牌
+
+  - id: drop_054
+    name: 水费易
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 缴费返利，价值低
+
+  - id: drop_055
+    name: 浓五的酒馆
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 酒类，受众不符
+
+  - id: drop_056
+    name: 爱果乐
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 母婴小众
+
+  - id: drop_057
+    name: 爱笔星
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 小众品牌
+
+  - id: drop_058
+    name: 爱隐形
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 隐形眼镜，受众窄
+
+  - id: drop_059
+    name: 玛氏宠享会
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 宠物积分，受众窄
+
+  - id: drop_060
+    name: 甄稀冰淇淋
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 与伊利重复，取伊利即可
+
+  - id: drop_061
+    name: 福友会
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 小众品牌
+
+  - id: drop_062
+    name: 稀土掘金
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 作者已注明不维护
+
+  - id: drop_063
+    name: 立乐家
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 小众品牌
+
+  - id: drop_064
+    name: 红人库
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 小众品牌
+
+  - id: drop_065
+    name: 绿衣侠
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 回收类，价值低
+
+  - id: drop_066
+    name: 绿鼻子
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 小众品牌
+
+  - id: drop_067
+    name: 群脉
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: SaaS 服务号，无个人权益
+
+  - id: drop_068
+    name: 老友时光汇
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 积分兑换门槛高
+
+  - id: drop_069
+    name: 老板电器
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 需客户端凭据，难度 5
+
+  - id: drop_070
+    name: 节卡
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 工业机器人，受众不符
+
+  - id: drop_071
+    name: 荷叶健康
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 健康类，权益弱
+
+  - id: drop_072
+    name: 荷花博物馆
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 仅签到无奖励
+
+  - id: drop_073
+    name: 葫芦娃预约
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 仅预约，无签到奖励
+
+  - id: drop_074
+    name: 蒙娜丽莎
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 瓷砖品牌，积分价值低
+
+  - id: drop_075
+    name: 蜜蜂惊喜社
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 直播电商，权益弱
+
+  - id: drop_076
+    name: 贝因美
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 母婴，受众窄
+
+  - id: drop_077
+    name: 贵州茅台
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 预约抢购，中签率极低
+
+  - id: drop_078
+    name: 酷瓜好物
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 小众电商
+
+  - id: drop_079
+    name: 银鱼
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 仅抽奖，无稳定收益
+
+  - id: drop_080
+    name: 零食有鸣
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 零食店，积分价值低
+
+  - id: drop_081
+    name: 骆驼
+    category: F
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 户外品牌，积分价值低
+
+  - id: drop_082
+    name: 回收虎
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 回收金非现金，变现路径长
+
+  - id: drop_083
+    name: 回收蛙
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 同上
+
+  - id: drop_084
+    name: 快集合
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 积分价值低
+
+  - id: drop_085
+    name: 慢鸟
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 回收类，价值低
+
+  - id: drop_086
+    name: 捂碳星球
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 登录接口未验证，且价值低
+
+  - id: drop_087
+    name: 绿袋环保
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 回收金非现金
+
+  - id: drop_088
+    name: 赚转鱼
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 登录接口未验证
+
+  - id: drop_089
+    name: 趣淘卡
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 权益弱
+
+  - id: drop_090
+    name: 趣蛙匠心优选
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 积分价值低
+
+  - id: drop_091
+    name: 飞蚂蚁旧衣回收
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 回收积分需累积，变现差
+
+  - id: drop_092
+    name: 线报0818
+    category: G
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 与既有情报源重复，用户不要
+
+  - id: drop_093
+    name: DML
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 多邻国，需客户端凭据，难度 4
+
+  - id: drop_094
+    name: FurryBox免费域名
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 免费域名，服务不稳定
+
+  - id: drop_095
+    name: Keep
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 运动奖牌，需付费参赛
+
+  - id: drop_096
+    name: PT站
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: PT 站需长期保种，成本高
+
+  - id: drop_097
+    name: PT通用
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 同上
+
+  - id: drop_098
+    name: TILTA影像城
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 摄影器材小众，Token 时效短
+
+  - id: drop_099
+    name: leaflow
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 积分价值不明
+
+  - id: drop_100
+    name: mt论坛
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 论坛，非活动站
+
+  - id: drop_101
+    name: sinsin
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 小众品牌
+
+  - id: drop_102
+    name: 中国图书网
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 购书积分，需客户端凭据
+
+  - id: drop_103
+    name: 云朵叮叮
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 有赞小店，权益弱
+
+  - id: drop_104
+    name: 交个朋友
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 直播电商，权益弱
+
+  - id: drop_105
+    name: 人本
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 鞋类品牌，积分价值低
+
+  - id: drop_106
+    name: 企迈（茶饮 SaaS）
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: SaaS 服务，非终端用户活动
+
+  - id: drop_107
+    name: 伊家乐享会
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 与伊利重复
+
+  - id: drop_108
+    name: 大潮
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 地方 App，需客户端凭据
+
+  - id: drop_109
+    name: 宝妈上班
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 兼职平台，非积分活动
+
+  - id: drop_110
+    name: 小当家
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 小众品牌
+
+  - id: drop_111
+    name: 巅峰美缝师
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 建材行业，受众不符
+
+  - id: drop_112
+    name: 开天工作室
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 游戏工作室，权益弱
+
+  - id: drop_113
+    name: 心喜
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 小众品牌
+
+  - id: drop_114
+    name: 所有女生会员中心
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 美妆集合店，权益弱
+
+  - id: drop_115
+    name: 拼赞
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 需客户端凭据
+
+  - id: drop_116
+    name: 新湖南
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 地方新闻 App，无实际权益
+
+  - id: drop_117
+    name: 星妈优选
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 作者注明 Token 时效极短
+
+  - id: drop_118
+    name: 有赞店铺
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 通用模板，无具体店铺权益
+
+  - id: drop_119
+    name: 欣都龙城
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 商场积分，价值低
+
+  - id: drop_120
+    name: 潮玩白标SaaS
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 2026-11 决策整类剔除
+
+  - id: drop_121
+    name: 热带时光家庭娱乐中心
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 单店游乐场，价值低
+
+  - id: drop_122
+    name: 爱优客
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: SaaS 平台，非终端活动
+
+  - id: drop_123
+    name: 牛油谷
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 小众餐饮
+
+  - id: drop_124
+    name: 王者营地
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 游戏社区，积分价值低
+
+  - id: drop_125
+    name: 瓜瓜粉丝俱乐部
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 小众粉丝站
+
+  - id: drop_126
+    name: 社服益寿
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 登录接口未验证，TLS 证书过期
+
+  - id: drop_127
+    name: 笔笔省
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 返利类，价值低
+
+  - id: drop_128
+    name: 红色火箭
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 基金类，签到奖励弱
+
+  - id: drop_129
+    name: 绿地尊享会
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 酒店积分，登录接口未验证
+
+  - id: drop_130
+    name: 网易音乐合伙人
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 需 AES 加密，收益不确定
+
+  - id: drop_131
+    name: 腾讯电脑管家
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 仅抽奖，需扫码
+
+  - id: drop_132
+    name: 速维云
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 云服务商，签到奖励弱
+
+  - id: drop_133
+    name: 雨云
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 需客户端凭据，难度 5
+
+  - id: drop_134
+    name: 霖久智服
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 积分价值低
+
+  - id: drop_135
+    name: 飞牛私有云
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: NAS 厂商，签到奖励弱
+
+  - id: drop_136
+    name: 中兴
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 无可用脚本
+
+  - id: drop_137
+    name: 小米有品
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 无可用脚本
+
+  - id: drop_138
+    name: 网易严选
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 无可用脚本
+
+# ============================================================
+# 已合并（status: merged）—— 与主站重复，并入后不单独计数
+# ============================================================
+
+  - id: merged_01
+    name: Epic每周限免
+    category: H
+    status: merged
+    merged_into: epic
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 与 Epic免费游戏 是同一站
+
+  - id: merged_02
+    name: Microsoft Rewards
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 与同站重复，主站亦未保留，一并剔除
+
+  - id: merged_03
+    name: 微软积分商城（全功能）
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 与同站重复，主站亦未保留，一并剔除
+
+  - id: merged_04
+    name: Telegram多账号多任务通用
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 与同站重复，主站亦未保留，一并剔除
+
+  - id: merged_05
+    name: TG签到(tg-signer)
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 与同站重复，主站亦未保留，一并剔除
+
+  - id: merged_06
+    name: WeRead · Cookie捕获
+    category: C
+    status: merged
+    merged_into: weread
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 并入 微信读书
+
+  - id: merged_07
+    name: WeRead · 限免入架
+    category: C
+    status: merged
+    merged_into: weread
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 并入 微信读书
+
+  - id: merged_08
+    name: Zippo
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 与同站重复，主站亦未保留，一并剔除
+
+  - id: merged_09
+    name: zippo
+    category: H
+    status: dropped
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 与同站重复，主站亦未保留，一并剔除
+
+  - id: merged_10
+    name: 电信秒杀
+    category: F
+    status: merged
+    merged_into: china_telecom
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 并入 中国电信
+
+  - id: merged_11
+    name: 电信营业厅
+    category: F
+    status: merged
+    merged_into: china_telecom
+    auth: [none]
+    difficulty: 1
+    activities: [无]
+    notes: 并入 中国电信
