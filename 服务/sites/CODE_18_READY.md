@@ -1,49 +1,50 @@
-# 18 个可用 code 站 · 部署清单
+# code 站脚本 · 使用说明
 
-> 全部已实测跑通。统一前提：`CODE_SERVER` 指向适配层。
-> 适配层 → YYB Go → 微信
+> 脚本位于 `服务/code_sites/`，全部已改为**直连 YYB** 取码。
 
-## 通用前置
+## 架构
 
-```bash
-# 1. YYB Go 需在运行（默认 8000）
-# 2. 适配层
-cd 服务/code_server
-export CODE_PORT=8088
-export YYB_UPSTREAM="http://127.0.0.1:8000"
-export YYB_REF="1"          # YYB 里的账号 ID
-export YYB_TOKEN="你的协议令牌"
-python3 server.py
+```
+站点脚本 → POST {YYB_BASE}/wxapp/getCode → YYB Go → 微信
 ```
 
-每个站的脚本运行前设置：
+不需要任何中间服务。
+
+## 前置配置
 
 ```bash
-export CODE_SERVER="127.0.0.1:8088"
+export YYB_BASE="http://192.168.x.x:8000"   # YYB 地址（局域网即可）
+export YYB_REF="1"                          # YYB 账号 ID
+export YYB_TOKEN="你的协议令牌"              # 若 YYB 开启了协议鉴权
 ```
 
-## 站点清单
+**未配置 `YYB_BASE` 或 `YYB_REF` 时，脚本直接报错退出，不会回退到任何默认地址。**
 
-| # | 站点 | 脚本路径 | 额外依赖 | 独有环境变量 |
+## 脚本清单
+
+| # | 站点 | 脚本 | 额外依赖 | 状态 |
 |---:|---|---|---|---|
-| 1 | 敷尔佳 | `采集/code-collection-share/code/待测试/敷尔佳_code版.py` | — | — |
-| 2 | 心相印 | `采集/code-collection-share/code/可用/心相印_code版.py` | — | `XXH_APPID`, `xxh_version`, `HENGAN_BASE` |
-| 3 | 哈根达斯 | `采集/code-collection-share/code/待测试/哈根达斯_code版.py` | — | — |
-| 4 | 沪上阿姨 | `采集/code-collection-share/code/待测试/沪上阿姨_code版.py` | pycryptodome | `HSAY_BRAND_ID`, `HSAY_SIGN_URL`, `HSAY_ACTIVITY_ID` |
-| 5 | 爷爷不泡茶 | `采集/code-collection-share/code/待测试/爷爷不泡茶_code版.py` | — | `PAOTEA_ACTIVITY_ID` |
-| 6 | 白雾茶 | `采集/code-collection-share/code/待测试/白雾茶_code版.py` | pycryptodome | — |
-| 7 | 马伍旺饮料厂 | `采集/code-collection-share/code/待测试/马伍旺饮料厂_code版.py` | pycryptodome | — |
-| 8 | 小米社区 | `采集/code-collection-share/code/待测试/小米社区_code版.py` | — | — |
-| 9 | 全棉时代 | `采集/code-collection-share/code/待测试/全棉时代_code版.py` | — | `QMSD_SIGN_ID` |
-| 10 | 杜蕾斯 | `采集/code-collection-share/code/待测试/杜蕾斯会员中心_code版.py` | — | — |
-| 11 | 安慕希 | `采集/code-collection-share/code/待测试/安慕希_code版.py` | — | — |
-| 12 | 桃色 | `采集/code-collection-share/code/待测试/桃色_code版.py` | — | — |
-| 13 | 腾讯地图 | `服务/code_sites/腾讯地图.py` | — | — |
-| 14 | 携程 | `服务/code_sites/携程会员.py` | — | — |
-| 15 | 万家乐 | `服务/code_sites/万家乐.py` | — | — |
-| 16 | 一汽丰田丰享汇 | `服务/code_sites/一汽丰田丰享汇.py` | — | — |
-| 17 | 东风日产人车生活 | `服务/code_sites/东风日产人车生活.py` | — | — |
-| 18 | 广汽丰田新能源 | `服务/code_sites/广汽丰田新能源.py` | pycryptodome | `GAC_OAUTH_USER` |
+| 1 | 敷尔佳 | `敷尔佳.py` | — | ✅ |
+| 2 | 心相印 | `心相印.py` | — | ✅ |
+| 3 | 全棉时代 | `全棉时代.py` | — | ✅ |
+| 4 | 腾讯地图 | `腾讯地图.py` | — | ✅ |
+| 5 | 携程 | `携程.py` | — | ✅ |
+| 6 | 万家乐 | `万家乐.py` | — | ✅ |
+| 7 | 一汽丰田丰享汇 | `一汽丰田丰享汇.py` | — | ✅ |
+| 8 | 东风日产人车生活 | `东风日产人车生活.py` | — | ✅ |
+| 9 | 广汽丰田新能源 | `广汽丰田新能源.py` | pycryptodome | ✅ |
+| 10 | 白雾茶 | `白雾茶.py` | pycryptodome | ✅ |
+| 11 | 马伍旺饮料厂 | `马伍旺饮料厂.py` | pycryptodome | ✅ |
+| 12 | 哈根达斯 | `哈根达斯.py` | — | ❌ 域名超时 |
+| 13 | 沪上阿姨 | `沪上阿姨.py` | pycryptodome | ❌ 接口缺参数 |
+| 14 | 爷爷不泡茶 | `爷爷不泡茶.py` | — | ⚠️ 签到成功但判定错 |
+| 15 | 小米社区 | `小米社区.py` | — | ⚠️ 需真机首登票据 |
+| 16 | 杜蕾斯 | `杜蕾斯.py` | — | ❌ 域名超时 |
+| 17 | 安慕希 | `安慕希.py` | — | ❌ 腾讯 WAF 拦截 |
+| 18 | 桃色 | `桃色.py` | — | ❌ 接口已变 |
+| 19 | 伊利.py | `伊利.py` | — | ❌ 接口失效 |
+| 20 | 麦富迪 | `麦富迪.py` | — | ⚠️ 待注册 |
+| 21 | 骁龙骁友会 | `骁龙骁友会.py` | — | ❌ 服务下线 |
 
 ## 通用依赖
 
@@ -56,27 +57,30 @@ pip install requests pycryptodome
 错峰执行，避免同一分钟集中取码（会触发 YYB 限速）：
 
 ```cron
-5 9 * * *    # 敷尔佳
-8 9 * * *    # 心相印
-11 9 * * *    # 哈根达斯
-14 9 * * *    # 沪上阿姨
-17 9 * * *    # 爷爷不泡茶
-20 9 * * *    # 白雾茶
-23 9 * * *    # 马伍旺饮料厂
-26 9 * * *    # 小米社区
-29 9 * * *    # 全棉时代
-32 9 * * *    # 杜蕾斯
-35 9 * * *    # 安慕希
-38 9 * * *    # 桃色
-41 9 * * *    # 腾讯地图
-44 9 * * *    # 携程
-47 9 * * *    # 万家乐
-50 9 * * *    # 一汽丰田丰享汇
-53 9 * * *    # 东风日产人车生活
-56 9 * * *    # 广汽丰田新能源
+5 9 * * *    敷尔佳
+8 9 * * *    心相印
+11 9 * * *   全棉时代
+14 9 * * *   腾讯地图
+17 9 * * *   携程
+20 9 * * *   万家乐
+23 9 * * *   一汽丰田丰享汇
+26 9 * * *   东风日产人车生活
+29 9 * * *   广汽丰田新能源
+32 9 * * *   白雾茶
+35 9 * * *   马伍旺饮料厂
+```
+
+## 缓存说明
+
+脚本会在 `~/Documents/写代码/` 缓存 token。
+
+**换微信号后必须清空该目录**，否则会读到旧号会话：
+
+```bash
+rm -f ~/Documents/写代码/*.json
 ```
 
 ## 幂等性
 
-所有站实测第二次运行会返回「今日已签到」或「已达最大参与次数」，
-不会重复领奖。脚本自带 token 缓存，第二次运行不再消耗 code。
+所有站第二次运行会返回「今日已签到」或「已达最大参与次数」，不会重复领奖；
+脚本自带 token 缓存，第二次运行不再消耗 code。

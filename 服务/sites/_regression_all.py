@@ -30,7 +30,7 @@ def run(args, name):
 
 
 print('== 语法编译检查 ==')
-for f in sorted(glob.glob('服务/sites/*.py') + glob.glob('服务/code_server/*.py')
+for f in sorted(glob.glob('服务/sites/*.py') + glob.glob('服务/code_sites/*.py')
                 + glob.glob('服务/registry/*.py')):
     base = os.path.basename(f)
     if base.startswith('_test') or base.startswith('_regression'):
@@ -49,10 +49,6 @@ if not tests:
     print('  (无站点测试)')
 for f in tests:
     run([sys.executable, f], os.path.basename(f))
-
-print('\n== code 服务测试 ==')
-run([sys.executable, '服务/code_server/test_e2e.py'], 'code_server E2E')
-run([sys.executable, '服务/code_server/test_compat.py'], '协议兼容')
 
 print('\n== 注册表校验 ==')
 run([sys.executable, '服务/registry/build.py', '--check'], 'sites.yaml 校验')

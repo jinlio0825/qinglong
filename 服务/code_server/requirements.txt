@@ -1,3 +1,0 @@
-# code 服务无第三方依赖，仅需 Python 3.8+
-# 如需使用 requests 做调试脚本，可取消下行注释
-# requests>=2.31.0

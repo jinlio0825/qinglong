@@ -175,70 +175,56 @@ curl -X POST http://127.0.0.1:8000/wxapp/getCode \
 
 ---
 
-## 5. 接到你的 47 个脚本上（适配层已写好）
+## 5. 接到站点脚本上（已内置支持）
 
-这 47 个脚本调用的是 `GET /login?appId=`，**YYB 用的是 `POST /wxapp/getCode`**，协议不同。
-项目里的 `服务/code_server/` 就是适配层，已支持「上游模式」。
+脚本已改为**直连 YYB**，不需要额外的中间服务。
 
 ```
-47 个脚本 → GET /login?appId=xxx
-              ↓
-         code_server :8088（适配层）
-              ↓ POST /wxapp/getCode
-         YYB Go :8000（管微信授权）
+站点脚本 → POST {YYB_BASE}/wxapp/getCode → YYB Go → 微信
 ```
 
-### 5.1 部署适配层
+### 5.1 脚本侧配置
 
-把 `服务/code_server/` 目录传到服务器，然后：
+只需两个环境变量：
 
 ```bash
-cd 服务/code_server
-
-# 上游模式：连到本机的 YYB
-export CODE_PORT=8088
-export YYB_UPSTREAM="http://127.0.0.1:8000"
-export YYB_REF="1"                    # YYB 里的账号 ID（扫码后页面显示）
-export YYB_TOKEN="第2.2步设的协议令牌"
-
-python3 server.py
+export YYB_BASE="http://192.168.x.x:8000"   # YYB 地址，局域网即可
+export YYB_REF="1"                          # YYB 里的账号 ID
+export YYB_TOKEN="你的协议令牌"              # 若开启了协议鉴权
 ```
 
-看到这样就成了：
-
-```
-code server listening on 0.0.0.0:8088
-  模式: 上游（YYB Go: http://127.0.0.1:8000, ref=1）
-```
+**不配置会直接报错退出**，不会连到任何硬编码地址。
 
 ### 5.2 验证
 
 ```bash
-# 适配层健康检查
-curl http://127.0.0.1:8088/health
-
-# 模拟脚本取码（这就是 47 个脚本的调用方式）
-curl "http://127.0.0.1:8088/login?appId=wx4080846d0cec2fd5"
+# 直接测试 YYB 取码
+curl -X POST http://192.168.x.x:8000/wxapp/getCode   -H 'Content-Type: application/json'   -H 'Authorization: Bearer <你的协议令牌>'   -d '{"ref":"1","app_id":"wx0e6ed4f51db9d078"}'
 ```
 
 成功返回：
 
 ```json
-{"err": 0, "code": "081abc..."}
+{"code":0,"msg":"success","data":{"result":{"code":"0d1BHQkl220ZTi4jWPll2VRJDm2BHQk0"}}}
 ```
 
-### 5.3 脚本侧只需配一个变量
+### 5.3 青龙面板配置
 
-```bash
-export CODE_SERVER="你的服务器IP:8088"
+在面板「环境变量」中新建：
+
+```
+YYB_BASE = http://192.168.x.x:8000
+YYB_REF  = 1
 ```
 
-47 个脚本一行都不用改。
+`YYB_BASE` 用**局域网地址**即可，无需公网暴露。
+青龙容器需能访问该地址。
 
 ### 5.4 多账号
 
-`YYB_REF` 指定用哪个 YYB 账号。如果你有多个微信账号要分别取码，
-可以起多个适配层实例（不同端口），或者改造成按 appid 路由——告诉我需求我来改。
+`YYB_REF` 指定用哪个 YYB 账号。多账号场景可：
+- 起多个任务，各自设置不同的 `YYB_REF`
+- 或按站点拆分到不同容器的环境变量
 
 ---
 

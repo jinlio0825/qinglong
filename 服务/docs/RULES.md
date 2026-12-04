@@ -12,15 +12,13 @@ qinglong/
 ├── 服务/                          # 本项目自建的支撑服务（入库）
 │   ├── docs/                      # 规约与设计文档
 │   │   ├── RULES.md               # 本文件：唯一权威约定
-│   │   └── code_server.md         # code 服务协议与部署说明
+│   │   ├── YYB部署说明.md          # YYB Go 部署与配置
+│   │   └── 环境变量说明.md         # 所有环境变量清单
 │   ├── registry/                  # 站点注册表（唯一数据源）
 │   │   ├── sites.yaml             # 94 站主数据 —— 人工维护，唯一真相
 │   │   ├── schema.json            # 字段定义与校验规则
 │   │   └── build.py               # 由 sites.yaml 生成三份清单
-│   └── code_server/               # code 服务实现
-│       ├── server.py              # HTTP 服务（GET /login?appId=）
-│       ├── store.py               # code 缓存与生命周期管理
-│       └── requirements.txt
+│   └── code_sites/                # code 站脚本（直连 YYB 取码）
 ├── 采集/                          # 外部仓库克隆（gitignore，非本项目代码）
 ├── pending/                       # 待适配论坛（gitignore）
 │
@@ -152,10 +150,11 @@ GET http://<host>:8088/login?appId=<appid>
 ### 4.2 实现约束
 
 - 服务端**不负责产生 code**（无法凭空生成），只负责接收、缓存、分发
-- code 来源通过 `POST /report` 上报（手机端 Hook / 手动）
-- 缓存过期即失效，不返回陈旧的 code
+- code 来源：脚本直连 YYB Go 的 `POST /wxapp/getCode`
+- 必须通过环境变量 `YYB_BASE` / `YYB_REF` 配置，**代码中不保存任何地址**
+- 未配置环境变量时脚本直接报错退出
 
-详见 `docs/code_server.md`。
+详见 `docs/YYB部署说明.md` 与 `docs/环境变量说明.md`。
 
 ---
 
