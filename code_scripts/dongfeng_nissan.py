@@ -13,6 +13,8 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 
 """东风日产人车生活动态 code 版
+name: 东风日产人车生活
+cron: 15 6 * * *
 
 功能：
   1. 四端口本地服务获取微信 code
@@ -376,6 +378,79 @@ def get_code(server: str) -> str | None:
         return None
 
 
+# ============================================================
+# YYB 取码重试（本脚本自带，不依赖共享模块）
+# 青龙按文件路径执行脚本，import 同目录模块不可靠，故内联。
+# ============================================================
+YYB_RETRY_TIMES = int(os.getenv("YYB_RETRY_TIMES", "3") or 3)
+YYB_RETRY_BASE = float(os.getenv("YYB_RETRY_BASE", "3") or 3)
+
+
+def _yyb_pending_file() -> str:
+    """记录"今天没取到码"的站位，下一轮优先重试。"""
+    d = os.getenv("YYB_PENDING_DIR", "").strip()
+    if not d:
+        d = os.path.join(os.path.expanduser("~"), ".yyb_pending")
+    try:
+        os.makedirs(d, exist_ok=True)
+    except Exception:
+        return ""
+    return os.path.join(d, "code_pending.txt")
+
+
+def _yyb_mark_pending(name: str, reason: str) -> None:
+    p = _yyb_pending_file()
+    if not p:
+        return
+    try:
+        with open(p, "a", encoding="utf-8") as f:
+            f.write("%s\t%s\t%s\n" % (name, datetime.now().isoformat(), reason[:120]))
+        print(f"📝 [重试] 已记入待重试队列: {p}")
+    except Exception:
+        pass
+
+
+def _yyb_clear_pending(name: str) -> None:
+    p = _yyb_pending_file()
+    if not p or not os.path.exists(p):
+        return
+    try:
+        keep = []
+        with open(p, encoding="utf-8") as f:
+            for line in f:
+                if not line.startswith(name + "\t"):
+                    keep.append(line)
+        with open(p, "w", encoding="utf-8") as f:
+            f.writelines(keep)
+    except Exception:
+        pass
+
+
+def get_code_with_retry(server: str) -> str | None:
+    """带指数退避的取码。
+
+    取码失败（429 频控 / 502 / 超时）时不再直接放弃：
+      - 按 YYB_RETRY_BASE 递增等待后重试 YYB_RETRY_TIMES 次
+      - 仍失败则记入 pending，下次运行优先重试
+    注意：不对 429 做激进重试（会加重频控），等待时间随次数放大。
+    """
+    wait = YYB_RETRY_BASE
+    for attempt in range(1, YYB_RETRY_TIMES + 1):
+        code = get_code(server)
+        if code:
+            _yyb_clear_pending(APP_NAME)
+            return code
+        if attempt >= YYB_RETRY_TIMES:
+            break
+        print(f"⏳ [重试] 取码失败，{wait:.0f}s 后第 {attempt}/{YYB_RETRY_TIMES - 1} 次重试")
+        time.sleep(wait)
+        wait *= 3
+
+    print(f"❌ [重试] {YYB_RETRY_TIMES} 次仍未取到 code")
+    _yyb_mark_pending(APP_NAME, "get_code exhausted")
+    return None
+
+
 def load_token_cache() -> Dict[str, Any]:
     try:
         if os.path.exists(COOKIE_FILE):
@@ -435,7 +510,7 @@ class AccountSession:
         self.openid = ""
 
     def login(self) -> None:
-        code = get_code(self.server)
+        code = get_code_with_retry(self.server)
         if not code:
             raise RuntimeError("code 服务未返回 code")
 

@@ -13,6 +13,8 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 
 """
+name: 全棉时代
+cron: 0 6 * * *
 全棉时代 code 版
 
 功能：
@@ -459,6 +461,79 @@ def get_code(server: str) -> str | None:
         return None
 
 
+# ============================================================
+# YYB 取码重试（本脚本自带，不依赖共享模块）
+# 青龙按文件路径执行脚本，import 同目录模块不可靠，故内联。
+# ============================================================
+YYB_RETRY_TIMES = int(os.getenv("YYB_RETRY_TIMES", "3") or 3)
+YYB_RETRY_BASE = float(os.getenv("YYB_RETRY_BASE", "3") or 3)
+
+
+def _yyb_pending_file() -> str:
+    """记录"今天没取到码"的站位，下一轮优先重试。"""
+    d = os.getenv("YYB_PENDING_DIR", "").strip()
+    if not d:
+        d = os.path.join(os.path.expanduser("~"), ".yyb_pending")
+    try:
+        os.makedirs(d, exist_ok=True)
+    except Exception:
+        return ""
+    return os.path.join(d, "code_pending.txt")
+
+
+def _yyb_mark_pending(name: str, reason: str) -> None:
+    p = _yyb_pending_file()
+    if not p:
+        return
+    try:
+        with open(p, "a", encoding="utf-8") as f:
+            f.write("%s\t%s\t%s\n" % (name, datetime.now().isoformat(), reason[:120]))
+        print(f"📝 [重试] 已记入待重试队列: {p}")
+    except Exception:
+        pass
+
+
+def _yyb_clear_pending(name: str) -> None:
+    p = _yyb_pending_file()
+    if not p or not os.path.exists(p):
+        return
+    try:
+        keep = []
+        with open(p, encoding="utf-8") as f:
+            for line in f:
+                if not line.startswith(name + "\t"):
+                    keep.append(line)
+        with open(p, "w", encoding="utf-8") as f:
+            f.writelines(keep)
+    except Exception:
+        pass
+
+
+def get_code_with_retry(server: str) -> str | None:
+    """带指数退避的取码。
+
+    取码失败（429 频控 / 502 / 超时）时不再直接放弃：
+      - 按 YYB_RETRY_BASE 递增等待后重试 YYB_RETRY_TIMES 次
+      - 仍失败则记入 pending，下次运行优先重试
+    注意：不对 429 做激进重试（会加重频控），等待时间随次数放大。
+    """
+    wait = YYB_RETRY_BASE
+    for attempt in range(1, YYB_RETRY_TIMES + 1):
+        code = get_code(server)
+        if code:
+            _yyb_clear_pending(APP_NAME)
+            return code
+        if attempt >= YYB_RETRY_TIMES:
+            break
+        print(f"⏳ [重试] 取码失败，{wait:.0f}s 后第 {attempt}/{YYB_RETRY_TIMES - 1} 次重试")
+        time.sleep(wait)
+        wait *= 3
+
+    print(f"❌ [重试] {YYB_RETRY_TIMES} 次仍未取到 code")
+    _yyb_mark_pending(APP_NAME, "get_code exhausted")
+    return None
+
+
 def common_headers(token: str | None = None, server: str = "") -> Dict[str, str]:
     """复刻 request.js：每个请求头带 code=设备GUID、tag=v3.0，登录后再带 token。"""
     headers = {
@@ -587,7 +662,76 @@ def api_post_form(server: str, url: str, token: str, proxies: Dict[str, str] | N
 
 
 # ====================== Token缓存管理 ======================
+# ============================================================
+# token 缓存：存青龙环境变量，不存本地文件
+#
+# 目的：token 有效就复用，失效才回去取 wx code。
+# 存环境变量而不是文件，因为青龙容器重建会丢文件，环境变量跟着面板数据库走。
+# 容器内直连 127.0.0.1:5700，不出网。
+# ============================================================
+QL_API = os.getenv('QL_API_BASE', 'http://127.0.0.1:5700')
+QL_CID = os.getenv('QL_OPENAPI_ID', '')
+QL_SEC = os.getenv('QL_OPENAPI_SECRET', '')
+CACHE_ENV = 'PURCOTTON_TOKEN_CACHE'
+
+
+def _ql_token():
+    try:
+        r = requests.get('%s/open/auth/token?client_id=%s&client_secret=%s'
+                         % (QL_API, QL_CID, QL_SEC), timeout=10)
+        d = r.json()
+        if d.get('code') == 200:
+            return d['data']['token']
+    except Exception as exc:
+        print(f"⚠️ [缓存] 取青龙 token 失败: {exc}")
+    return None
+
+
+def _ql_env_get(name):
+    tok = _ql_token()
+    if not tok:
+        return None, None
+    try:
+        r = requests.get('%s/open/envs?searchValue=%s' % (QL_API, name),
+                         headers={'Authorization': 'Bearer ' + tok}, timeout=10)
+        for e in (r.json().get('data') or []):
+            if e.get('name') == name:
+                return e.get('value') or '', e.get('id')
+    except Exception as exc:
+        print(f"⚠️ [缓存] 读环境变量失败: {exc}")
+    return None, None
+
+
+def _ql_env_set(name, value):
+    tok = _ql_token()
+    if not tok:
+        return False
+    H = {'Authorization': 'Bearer ' + tok, 'Content-Type': 'application/json'}
+    _, eid = _ql_env_get(name)
+    try:
+        if eid:
+            requests.put(QL_API + '/open/envs', headers=H, timeout=10,
+                         json=[{'id': eid, 'name': name, 'value': value}])
+        else:
+            requests.post(QL_API + '/open/envs', headers=H, timeout=10,
+                          json=[{'name': name, 'value': value}])
+        return True
+    except Exception as exc:
+        print(f"❌ [缓存] 写环境变量失败: {exc}")
+        return False
+
+
 def load_token_cache() -> Dict[str, Any]:
+    """从青龙环境变量读缓存；读不到时回退到旧的本地文件（兼容老数据）"""
+    raw, _ = _ql_env_get(CACHE_ENV)
+    if raw:
+        try:
+            d = json.loads(raw)
+            if isinstance(d, dict):
+                return d
+        except Exception as exc:
+            print(f"⚠️ [缓存] 环境变量解析失败: {exc}")
+
     try:
         if os.path.exists(COOKIE_FILE):
             with open(COOKIE_FILE, "r", encoding="utf-8") as f:
@@ -598,10 +742,15 @@ def load_token_cache() -> Dict[str, Any]:
 
 
 def save_token_cache(cache: Dict[str, Any]) -> None:
+    """写青龙环境变量；失败时再落本地文件兜底"""
+    ok = _ql_env_set(CACHE_ENV, json.dumps(cache, ensure_ascii=False))
+    if ok:
+        print("✅ [缓存] Token保存成功（环境变量）")
+        return
     try:
         with open(COOKIE_FILE, "w", encoding="utf-8") as f:
             json.dump(cache, f, ensure_ascii=False, indent=2)
-        print("✅ [缓存] Token保存成功")
+        print("⚠️ [缓存] 环境变量写入失败，已落本地文件")
     except Exception as exc:
         print(f"❌ [缓存] 保存失败: {exc}")
 
@@ -633,14 +782,24 @@ def login_with_cache(server: str, proxies: Dict[str, str] | None) -> Tuple[str |
         print("🔍 [缓存] 验证 token")
         try:
             resp = api_get(server, f"{NMP_SIGN_INDEX_URL}?signId={quote(DEFAULT_SIGN_ID)}", cache_token, proxies)
-            if isinstance(resp, dict) and resp.get("signMember") is not None:
-                print("✅ [缓存] token 有效")
-                return cache_token, None
+            # 判断条件要区分"token 无效"和"活动结束"：
+            #   活动结束/未开放时 signMember 恒为 null，但接口照样返回 200 与 baseInfoVo，
+            #   旧写法只看 signMember 会把有效 token 误判成失效，导致每次都去取 wx code。
+            if isinstance(resp, dict):
+                invalid = (str(resp.get("code")) in ("401", "-1")
+                           or any(k in str(resp.get("msg") or resp.get("message") or "")
+                                  for k in ("登录", "token", "未授权", "失效")))
+                # 只要接口能正常返回业务字段，就认为 token 还有效
+                alive = resp.get("signMember") is not None or resp.get("baseInfoVo") is not None or resp.get("scope") is not None
+                if alive and not invalid:
+                    note = "" if resp.get("signMember") is not None else "（活动已结束，但 token 有效）"
+                    print(f"✅ [缓存] token 有效{note}")
+                    return cache_token, None
         except Exception as exc:
             print(f"⚠️ [缓存] 验证异常: {exc}")
         print("⚠️ [缓存] token 已失效，重新登录")
 
-    code = get_code(server)
+    code = get_code_with_retry(server)
     if not code:
         return None, None
 

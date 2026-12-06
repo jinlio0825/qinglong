@@ -13,6 +13,8 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 
 """
+name: 华润壹票达
+cron: 30 7 * * *
 华润壹票达小程序动态 code 版
 
 功能：
@@ -64,9 +66,11 @@ APP_NAME = "华润壹票达小程序"
 APPID = "wx70c418a86bc52a9f"
 
 SERVERS = [
-    "127.0.0.1:8088",
+    (os.getenv("YYB_BASE") or "").strip().rstrip("/"),
 ]
 
+# --- 适配补丁：原脚本硬编码作者内网地址 127.0.0.1:8088，改为读 YYB_BASE ---
+# 保留 CODE_SERVER 作为显式覆盖（一般不用设）
 if os.getenv("CODE_SERVER"):
     SERVERS = [os.getenv("CODE_SERVER")]
 
@@ -372,48 +376,168 @@ def send_pushplus(title: str, content: str) -> None:
 
 
 def get_code(server: str) -> str | None:
-    url = f"http://{server}/login"
-    print(f"🔐 [授权] 请求本地 code 服务: {url}")
+    """从 YYB Go 取微信 code
+
+    必需环境变量：
+      YYB_BASE  YYB 服务地址，例如 http://192.168.31.102:6712
+      YYB_REF   YYB 账号 ID
+    可选：
+      YYB_TOKEN  YYB 协议令牌（服务端开启鉴权时填写）
+    """
+    import urllib.request as _u
+
+    base = (os.getenv("YYB_BASE") or "").strip().rstrip("/")
+    ref = (os.getenv("YYB_REF") or "").strip()
+    if not base or not ref:
+        print("❌ [授权] 未配置 YYB_BASE 或 YYB_REF 环境变量")
+        return None
+
+    url = base + "/wxapp/getCode"
+    print(f"🔐 [授权] 请求 YYB: {url} (ref={ref})")
 
     try:
-        response = direct_session().get(
-            url,
-            params={"appId": APPID},
-            timeout=20,
-        )
-        data = response.json()
+        body = json.dumps({"ref": ref, "app_id": APPID}).encode("utf-8")
+        req = _u.Request(url, data=body, method="POST",
+                         headers={"Content-Type": "application/json"})
+        token = (os.getenv("YYB_TOKEN") or "").strip()
+        if token:
+            req.add_header("Authorization", "Bearer " + token)
 
-        if data.get("err") != 0 or not data.get("code"):
-            print(f"❌ [授权] code 获取失败: {json_preview(data)}")
+        with _u.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+
+        if str(data.get("code")) not in ("0", "None"):
+            print(f"❌ [授权] YYB 返回失败: {json_preview(data)}")
+            return None
+        code = ((data.get("data") or {}).get("result") or {}).get("code")
+        if not code:
+            code = (data.get("data") or {}).get("code")
+        if not code:
+            print(f"❌ [授权] YYB 未返回 code: {json_preview(data)}")
             return None
 
         print("✅ [授权] code 获取成功")
-        return data["code"]
+        return code
     except Exception as exc:
-        print(f"❌ [授权] code 获取异常: {exc}")
+        print(f"❌ [授权] YYB 取码异常: {exc}")
         return None
+# ============================================================
+# YYB 取码重试（本脚本自带，不依赖共享模块）
+# 青龙按文件路径执行脚本，import 同目录模块不可靠，故内联。
+# ============================================================
+YYB_RETRY_TIMES = int(os.getenv("YYB_RETRY_TIMES", "3") or 3)
+YYB_RETRY_BASE = float(os.getenv("YYB_RETRY_BASE", "3") or 3)
+
+
+def _yyb_pending_file() -> str:
+    """记录"今天没取到码"的站位，下一轮优先重试。"""
+    d = os.getenv("YYB_PENDING_DIR", "").strip()
+    if not d:
+        d = os.path.join(os.path.expanduser("~"), ".yyb_pending")
+    try:
+        os.makedirs(d, exist_ok=True)
+    except Exception:
+        return ""
+    return os.path.join(d, "code_pending.txt")
+
+
+def _yyb_mark_pending(name: str, reason: str) -> None:
+    p = _yyb_pending_file()
+    if not p:
+        return
+    try:
+        with open(p, "a", encoding="utf-8") as f:
+            f.write("%s\t%s\t%s\n" % (name, datetime.now().isoformat(), reason[:120]))
+        print(f"📝 [重试] 已记入待重试队列: {p}")
+    except Exception:
+        pass
+
+
+def _yyb_clear_pending(name: str) -> None:
+    p = _yyb_pending_file()
+    if not p or not os.path.exists(p):
+        return
+    try:
+        keep = []
+        with open(p, encoding="utf-8") as f:
+            for line in f:
+                if not line.startswith(name + "\t"):
+                    keep.append(line)
+        with open(p, "w", encoding="utf-8") as f:
+            f.writelines(keep)
+    except Exception:
+        pass
+
+
+def get_code_with_retry(server: str) -> str | None:
+    """带指数退避的取码。
+
+    取码失败（429 频控 / 502 / 超时）时不再直接放弃：
+      - 按 YYB_RETRY_BASE 递增等待后重试 YYB_RETRY_TIMES 次
+      - 仍失败则记入 pending，下次运行优先重试
+    注意：不对 429 做激进重试（会加重频控），等待时间随次数放大。
+    """
+    wait = YYB_RETRY_BASE
+    for attempt in range(1, YYB_RETRY_TIMES + 1):
+        code = get_code(server)
+        if code:
+            _yyb_clear_pending(APP_NAME)
+            return code
+        if attempt >= YYB_RETRY_TIMES:
+            break
+        print(f"⏳ [重试] 取码失败，{wait:.0f}s 后第 {attempt}/{YYB_RETRY_TIMES - 1} 次重试")
+        time.sleep(wait)
+        wait *= 3
+
+    print(f"❌ [重试] {YYB_RETRY_TIMES} 次仍未取到 code")
+    _yyb_mark_pending(APP_NAME, "get_code exhausted")
+    return None
 
 
 def get_phone_package(server: str) -> Dict[str, str]:
-    """手机号授权包：authCode 用于 authCode 字段，raw 里的 encryptedData/iv 用于加密手机号"""
+    """手机号授权包：authCode 用于 authCode 字段，raw 里的 encryptedData/iv 用于加密手机号
+
+    已适配 YYB：POST {YYB_BASE}/wxapp/getPhoneNumber {"ref","app_id"}
+    返回结构（实测 2026-12-06）：
+      {"code":0,"msg":"success","data":{"openid":...,"result":{
+          "code":..., "encryptedData":..., "iv":..., "cloud_id":..., "data":"{\"mobile\":...}"}}}
+    与旧 code_server 的 {"status":true,"data":{"raw":{...}}} 不同，故整段重写。
+    """
     result = {"authCode": "", "encryptPhoneNumber": "", "initVector": ""}
-    url = f"http://{server}/wx/getphonenumber"
-    print(f"📱 [授权] 请求手机号授权包: {url}")
+    base = (os.getenv("YYB_BASE") or "").strip().rstrip("/")
+    ref = (os.getenv("YYB_REF") or "").strip()
+    if not base or not ref:
+        print("❌ [授权] 未配置 YYB_BASE 或 YYB_REF 环境变量")
+        return result
+
+    url = base + "/wxapp/getPhoneNumber"
+    print(f"📱 [授权] 请求手机号授权包: {url} (ref={ref})")
     try:
+        headers = {"Content-Type": "application/json"}
+        token = (os.getenv("YYB_TOKEN") or "").strip()
+        if token:
+            headers["Authorization"] = "Bearer " + token
         response = direct_session().post(
             url,
-            json={"appid": APPID},
+            json={"ref": ref, "app_id": APPID},
+            headers=headers,
             timeout=60,
         )
         data = response.json()
-        if not data.get("status"):
+
+        # YYB 用 code=0 表示成功；旧协议用 status=true
+        if str(data.get("code")) not in ("0", "None"):
             print(f"❌ [授权] 取手机号授权包失败: {json_preview(data, 300)}")
             return result
-        inner = data.get("data") or {}
-        raw = inner.get("raw") or {}
-        result["authCode"] = str(inner.get("code") or raw.get("code") or "")
-        result["encryptPhoneNumber"] = str(raw.get("encryptedData") or "")
-        result["initVector"] = str(raw.get("iv") or "")
+
+        res = (data.get("data") or {}).get("result") or {}
+        result["authCode"] = str(res.get("code") or "")
+        result["encryptPhoneNumber"] = str(res.get("encryptedData") or "")
+        result["initVector"] = str(res.get("iv") or "")
+
+        if not result["encryptPhoneNumber"]:
+            print(f"⚠️ [授权] 手机号授权包缺 encryptedData: {json_preview(data, 300)}")
+            return result
         print("✅ [授权] 手机号授权包获取成功")
     except Exception as exc:
         print(f"❌ [授权] 取手机号授权包异常: {exc}")
@@ -654,7 +778,7 @@ def login_with_cache(server: str, proxies: Dict[str, str] | None) -> Tuple[str |
             print(f"⚠️ [缓存] 验证异常: {exc}")
         print("⚠️ [缓存] token 已失效，重新登录")
 
-    code = get_code(server)
+    code = get_code_with_retry(server)
     if not code:
         return None, None
 

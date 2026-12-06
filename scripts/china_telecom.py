@@ -148,6 +148,11 @@ def install_browser_once():
     `playwright install` 会按当前操作系统自动选择平台包：
       Windows → win64，Linux（青龙）→ linux64
     无需手动区分。
+
+    注意：探针必须和真实调用（mod_duanshipin 里的 launch）用同一组 args。
+    之前探针只传 headless=True，而真实启动带 --no-sandbox /
+    --disable-dev-shm-usage；在青龙容器（root 用户）里不带 --no-sandbox
+    的启动会被沙箱拒绝，于是探针判死、整个模块被跳过——即使真跑起来是好的。
     """
     import glob
     import subprocess
@@ -156,10 +161,13 @@ def install_browser_once():
     except ImportError:
         return False
 
+    # 与 mod_duanshipin 的真实启动保持一致
+    LAUNCH_ARGS = ['--disable-dev-shm-usage', '--no-sandbox', '--disable-gpu']
+
     def _try_launch():
         try:
             with sync_playwright() as pw:
-                b = pw.chromium.launch(headless=True)
+                b = pw.chromium.launch(headless=True, args=LAUNCH_ARGS)
                 b.close()
             return True, ''
         except Exception as e:
@@ -911,8 +919,11 @@ def mod_jinyu():
                 printn(f'{get_first_three(phone)} 登录失败了... 有点小伤心呢 💔')
         await asyncio.gather(*tasks)
 
-    def main():
-        return True
+    # 注意：不要再在这里补 `def main(): return True`。
+    # L874 的 `async def main(timeDiff, isTRUE, hour)` 才是本模块的真入口，
+    # 在同一个函数作用域里重复定义 main 会把它覆盖掉，
+    # 导致 _launch_jinyu 调用 main_fn(0, True, h) 时抛
+    # TypeError: main() takes 0 positional arguments but 3 were given。
 
     return locals()
 
@@ -1744,6 +1755,21 @@ def mod_aiyinyue():
                 print(f"💥 账号 {phone} 程序崩溃，原因: {str(e)}")
 
     def main():
+        """爱音乐真入口：按模式分流到 run / run_only_claim_rewards。
+
+        原来这里是 `return True`，会把上面定义的 run()/run_only_claim_rewards()
+        全部跳过——模块在日志里只打印标题、什么都不做，还因为返回 True 被面板
+        记成"成功"。这里补上真正的调用。
+        """
+        try:
+            run()
+        except ValueError as e:
+            # 没有可用账号：交给 run_task 的 ValueError 分支判成 skip，
+            # 而不是伪装成成功。
+            raise
+        except Exception as e:
+            print(f"💥 爱音乐执行异常: {type(e).__name__}: {e}")
+            return False
         return True
 
     return locals()
@@ -2020,15 +2046,27 @@ def mod_renwu():
                 # 模拟真人节奏，避免触发风控
                 time.sleep(3 + random.random() * 2)
 
-            # ---- 3. 打开消息任务（+100 金豆） ----
+            # ---- 3. 打开消息任务 ----
+            # resoultCode==0 只代表请求被受理，不代表发了金豆。
+            # 以前这里无条件打印"+100 金豆"，日志会给出假收益；改成读取
+            # 业务码，并把金豆变化交给末尾的 start/end 差额统一结算。
+            msg_gain = None
             try:
                 r = s.post(QD_BASE + "/jt-sign/paradise/openMsg",
                            json={"para": para({"phone": phone})}, timeout=20)
                 oj = r.json()
                 if str(oj.get("resoultCode")) == "0":
-                    print("  ✅ 打开消息任务（+100 金豆）")
-            except Exception:
-                pass
+                    biz = (oj.get("data") or {}).get("biz") or {}
+                    if str(biz.get("code")) == "0":
+                        msg_gain = biz.get("coin") or biz.get("gain")
+                        print(f"  ✅ 打开消息任务"
+                              + (f"（+{msg_gain} 金豆）" if msg_gain else "（已领取，收益以余额差额为准）"))
+                    else:
+                        print(f"  ℹ️  打开消息任务：{biz.get('err') or biz.get('msg') or '已做过'}")
+                else:
+                    print(f"  ⚠️  打开消息任务失败: {str(oj)[:80]}")
+            except Exception as e:
+                print(f"  ⚠️  打开消息任务异常: {str(e)[:60]}")
 
             # ---- 4. 云宝喂食（消耗 10 金豆，默认关闭） ----
             # 喂食会扣 10 金豆换成长值，对"攒金豆"目标是负收益，默认不做。
@@ -2038,8 +2076,11 @@ def mod_renwu():
                     r = s.post(QD_BASE + "/jt-sign/paradise/food",
                                json={"para": para({"phone": phone})}, timeout=20)
                     fj = r.json()
-                    if str(fj.get("resoultCode")) == "0":
-                        print("  🍚 云宝喂食成功（消耗 10 金豆）")
+                    fz = (fj.get("data") or {}).get("biz") or {}
+                    if str(fj.get("resoultCode")) == "0" and str(fz.get("code")) == "0":
+                        print("  🍚 云宝喂食成功（-10 金豆，换成长值；纯攒豆请设 CT_FEED=0）")
+                    else:
+                        print(f"  ℹ️  云宝喂食：{fz.get('err') or '已喂过或不可用'}")
                 except Exception:
                     pass
             else:
@@ -2048,8 +2089,11 @@ def mod_renwu():
             end_coin = coin()
             diff = (end_coin - start_coin) if (end_coin is not None
                                                and start_coin is not None) else 0
-            print(f"  💰 结束金豆: {end_coin}  本轮 +{diff}")
-            ok += 1
+            # 之前固定写 "+{diff}"，余额下降时会打出 "+-10" 这种读数
+            print(f"  💰 结束金豆: {end_coin}  本轮 {diff:+d}"
+                  if isinstance(diff, int) else f"  💰 结束金豆: {end_coin}  本轮 {diff:+}")
+            # 只有真的拿到金豆才算这一账号成功；持平或负收益不记为成功
+            ok += 1 if diff > 0 else 0
 
         except Exception as e:
             print(f"  ❌ 出错: {e}")
@@ -2940,24 +2984,30 @@ def mod_huafei():
     async def fetch_goods_list(session, masked_phone):
         """拉金豆商城商品列表，返回 (goods_list, last_resp)。
 
-        服务端 getGoodsList 偶发返回 code=999999 / biz=None（脚本 2302 行注释
-        也记录过该现象）。单次请求失败会让 jp 为空、后面 20 轮全空转，
-        所以这里做【多次重试 + 参数降级】：
+        服务端 getGoodsList 会返回 code=999999 / biz=None。单次请求失败会让
+        jp 为空、后面 20 轮全空转，所以这里做【多次重试 + 参数降级】：
           第 1 组 完整参数
           第 2 组 去掉 tabOrder（空值传参可能被服务端判为非法）
-          第 3 组 只留分页
-        全部失败时返回 ([], 最后一次响应)，由调用方决定中止。
+          第 3 组 带时间戳缓存破坏（部分网关对重复 URL 直接回 999999）
+        全部失败时返回 ([], 最后一次响应)，由调用方中止本账号。
+
+        已知边界（未解决）：2026-12-06 日志里三组参数全部 999999，而同一个
+        aiohttp session 的 /gateway/golden/api/queryInfo 是成功的（余额 4711
+        能读出来），说明不是登录态问题。999999+系统错误更像网关侧的参数校验
+        或风控（该域有瑞数，浏览器路径 _do_wheel 走页面 fetch 是好的）。
+        这里不猜参数，只在失败时给出可执行的下一步，交给人工抓包确认。
         """
         base = 'https://wapact.189.cn:9001/gateway/golden/goldGoods/getGoodsList'
+        _ts = int(time_module.time() * 1000)
         variants = [
             ('floorType=0&userType=1&page=1&order=3&tabOrder=', '完整参数'),
             ('floorType=0&userType=1&page=1&order=3', '去 tabOrder'),
-            ('page=1', '仅分页'),
+            (f'floorType=0&userType=1&page=1&order=3&_={_ts}', '带时间戳'),
         ]
         last_resp = None
         for attempt, (qs, desc) in enumerate(variants, 1):
             if attempt > 1:
-                await asyncio.sleep(1)
+                await asyncio.sleep(1 + attempt)
             try:
                 resp = await session.get(f'{base}?{qs}')
                 data = await resp.json()
@@ -2976,6 +3026,9 @@ def mod_huafei():
             last_resp = data
             print_time_log(f"📱{masked_phone} 商品列表[{desc}]失败: {str(data)[:160]}")
 
+        print_time_log(f"📱{masked_phone} 💡 商品列表接口对纯 HTTP 一直回 999999，"
+                       f"而余额接口正常 → 多为该域的网关校验/风控。"
+                       f"可先用浏览器打开 JinDouMall 页面抓一次 getGoodsList 的真实请求头比对。")
         return [], last_resp
 
     # ---- def aes_ecb_encrypt ----
@@ -2991,6 +3044,12 @@ def mod_huafei():
 
     # ---- def ks ----
     async def ks(phone, ticket, uid):
+        """单账号话费兑换。返回 True=真的兑换成功，False=跳过/失败。
+
+        原实现是 `return`（隐式 None），调用方 asyncio.gather 拿不到结果，
+        _launch_async 一律返回 True，于是"商品列表三个参数组合均失败"这种
+        明确失败也会被面板记成成功。
+        """
         # global h, wt  # 闭包内不需要
         masked_phone = phone[:3] + '****' + phone[-4:]
         print_time_log(f"📱{masked_phone} 准备开始兑换流程啦~")
@@ -3056,7 +3115,7 @@ def mod_huafei():
                             f"📱{masked_phone} ❌ 商品列表三个参数组合均失败，"
                             f"无法确定可兑换商品，跳过本账号（不再空转 {OUTER_LOOP_COUNT} 轮）")
                         print_time_log(f"     最后一次响应: {str(last_goods_resp)[:200]}")
-                        return
+                        return False
 
                     for i in goods_list:
                         if '话费' not in i.get("title", ""):
@@ -3096,7 +3155,7 @@ def mod_huafei():
                             print_time_log(
                                 f"📱{masked_phone} ⏭️  目标面额本月已全部兑换过"
                                 f"（{', '.join(d.keys())}），跳过本账号")
-                        return
+                        return False
 
                     # ---- 场次时间判断：非场次直接跳过，不空转 ----
                     now_ts = get_network_time().timestamp()
@@ -3105,11 +3164,11 @@ def mod_huafei():
                         print_time_log(
                             f"⏭️  距 {h} 点开抢还有 {leave / 3600:.1f} 小时，"
                             f"非场次时间跳过（提前 2 分钟才会启动）")
-                        return
+                        return False
                     if now_ts - wt > 30 * 60:
                         print_time_log(
                             f"⏭️  {h} 点场次已过 {int((now_ts - wt) / 60)} 分钟，跳过")
-                        return
+                        return False
                     if leave > 0:
                         print_time_log(f"⏳ 距开抢还有 {int(leave)} 秒，等待中...")
                         await asyncio.sleep(leave + 0.5)
@@ -3121,7 +3180,7 @@ def mod_huafei():
                         for di in valid_products:
                             if wt - time_module.time() > 30 * 60:
                                     print_time_log(f"等待太久啦，退出咯~")
-                                    return
+                                    return False
                             tasks.append(dh(phone, s, di, d[di], wt, uid))
                         print_time_log(f"📱{masked_phone} 第 {loop + 1} 轮共有【{len(tasks)}】个兑换任务哦~")
                         await asyncio.gather(*tasks)
@@ -3129,13 +3188,14 @@ def mod_huafei():
                         # 轮次之间休息3秒，避免请求过于频繁
                         if loop < OUTER_LOOP_COUNT - 1:
                             await asyncio.sleep(3)
+                    return bool(valid_products)
                 else:
                     print_time_log(f"📱{masked_phone} 获取token失败: {login['message']}")
             except Exception as e:
                 print_time_log(f"📱{masked_phone} 发生错误: {e}")
                 import traceback as _tb
                 print_time_log(_tb.format_exc())
-                return
+                return False
 
     # ---- def main ----
     async def main():
@@ -3196,9 +3256,13 @@ def mod_huafei():
             while wt > datetime.datetime.now().timestamp():
                 await asyncio.sleep(1)
 
-            await asyncio.gather(*tasks)
+            results = await asyncio.gather(*tasks)
+            ok_n = sum(1 for x in results if x)
             print_time_log(f"✅完成第 {i // batch_size + 1} 批账号处理~")
             await asyncio.sleep(2)
+            rs += ok_n
+        print_time_log(f"本批次兑换成功 {rs}/{account_count} 个账号")
+        return rs > 0
 
     START_LOG = rf'''
     +--------------------------------------------------------------------+
@@ -3294,11 +3358,16 @@ def _launch_jinyu(ns, main_fn):
 
 
 def _launch_async(main_fn):
-    """async 入口"""
+    """async 入口。
+
+    原实现丢弃了协程的返回值并硬编码 return True —— 话费兑换即便打印
+    "商品列表三个参数组合均失败，跳过本账号" 也会被面板记成成功。
+    这里把返回值透传上来：True=真的干了活，False=跳过/失败。
+    """
     r = main_fn()
     if hasattr(r, '__await__'):
-        asyncio.run(r)
-    return True
+        r = asyncio.run(r)
+    return bool(r) if r is not None else True
 
 
 def run_task(key):

@@ -135,6 +135,128 @@ def login(session, a):
     return token, None
 
 
+# ============================================================
+# token 缓存：存进青龙环境变量，而不是本地文件
+#
+# 目的：不要每次都去换 token。有效就复用，失效才重新登录。
+# 存环境变量而不是文件，是因为青龙容器重建会丢文件，
+# 而环境变量跟着面板数据库走。
+#
+# 依赖：青龙 OpenAPI 的 client_id/client_secret（读环境变量 QL_OPENAPI_*，
+# 也可用下面的默认值，默认为本机的只读+env 权限账号）。
+# 容器内直接调 127.0.0.1:5700，不出网。
+# ============================================================
+QL_API = os.getenv('QL_API_BASE', 'http://127.0.0.1:5700')
+QL_CID = os.getenv('QL_OPENAPI_ID', '')
+QL_SEC = os.getenv('QL_OPENAPI_SECRET', '')
+
+# 每个账号一条缓存，用手机号区分；变量名按青龙命名习惯用大写+下划线
+CACHE_ENV_NAME = 'XNIU_TOKEN_CACHE'
+# token 有效期未知时，保守按 20 小时算（比 24h 留余量）
+DEFAULT_TTL = 20 * 3600
+
+
+def _ql_token():
+    """取青龙 OpenAPI 的 Bearer token"""
+    try:
+        url = '%s/open/auth/token?client_id=%s&client_secret=%s' % (QL_API, QL_CID, QL_SEC)
+        r = requests.get(url, timeout=10)
+        d = r.json()
+        if d.get('code') == 200:
+            return d['data']['token']
+    except Exception as e:
+        print('  [缓存] 取青龙 token 失败: %s' % e)
+    return None
+
+
+def _ql_env_get(name):
+    """从青龙环境变量读一个值，返回 (value, env_id)"""
+    tok = _ql_token()
+    if not tok:
+        return None, None
+    try:
+        r = requests.get('%s/open/envs?searchValue=%s' % (QL_API, name),
+                         headers={'Authorization': 'Bearer ' + tok}, timeout=10)
+        for e in (r.json().get('data') or []):
+            if e.get('name') == name:
+                return e.get('value') or '', e.get('id')
+    except Exception as e:
+        print('  [缓存] 读环境变量失败: %s' % e)
+    return None, None
+
+
+def _ql_env_set(name, value):
+    """写青龙环境变量：存在则更新，不存在则创建"""
+    tok = _ql_token()
+    if not tok:
+        return False
+    H = {'Authorization': 'Bearer ' + tok, 'Content-Type': 'application/json'}
+    cur, eid = _ql_env_get(name)
+    try:
+        if eid:
+            body = [{'id': eid, 'name': name, 'value': value}]
+            requests.put(QL_API + '/open/envs', headers=H, json=body, timeout=10)
+        else:
+            requests.post(QL_API + '/open/envs', headers=H,
+                          json=[{'name': name, 'value': value}], timeout=10)
+        return True
+    except Exception as e:
+        print('  [缓存] 写环境变量失败: %s' % e)
+        return False
+
+
+def load_token_cache():
+    """读全部账号的 token 缓存 -> {phone: {token, expireAt}}"""
+    raw, _ = _ql_env_get(CACHE_ENV_NAME)
+    if not raw:
+        return {}
+    try:
+        d = json.loads(raw)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_token_cache(cache):
+    return _ql_env_set(CACHE_ENV_NAME, json.dumps(cache, ensure_ascii=False))
+
+
+def get_cached_token(phone):
+    """未过期则返回缓存 token"""
+    entry = load_token_cache().get(str(phone))
+    if not entry:
+        return None
+    tok = entry.get('token')
+    exp = entry.get('expireAt') or 0
+    # 留 1 小时余量，避免边界失效
+    if tok and time.time() < float(exp) - 3600:
+        return tok
+    return None
+
+
+def put_cached_token(phone, token):
+    cache = load_token_cache()
+    cache[str(phone)] = {
+        'token': token,
+        'expireAt': int(time.time()) + DEFAULT_TTL,
+        'updateTime': time.strftime('%Y-%m-%dT%H:%M:%S'),
+    }
+    save_token_cache(cache)
+
+
+def del_cached_token(phone):
+    cache = load_token_cache()
+    if str(phone) in cache:
+        cache.pop(str(phone))
+        save_token_cache(cache)
+
+
+def token_still_valid(session, token):
+    """用轻量接口验证 token 是否还能用"""
+    r = call(session, 'GET', BASE + '/v5/points/index', auth_headers(token))
+    return str(r.get('status')) == '0'
+
+
 def auth_headers(token):
     return {
         'User-Agent': UA,
@@ -231,13 +353,24 @@ def run_account(a, index):
     session.trust_env = False
     lines, ok = [], True
     do_actions = os.getenv('XNIU_DO', '') == '1'
+    phone = a['phone']
     try:
-        # 1. 登录
-        token, err = login(session, a)
-        if err:
-            return False, err
+        # 1. 优先用缓存 token，不每次重登
+        token = get_cached_token(phone)
+        if token:
+            if token_still_valid(session, token):
+                lines.append('登录: 复用缓存 token（未重新登录）')
+            else:
+                lines.append('缓存 token 已失效，重新登录')
+                del_cached_token(phone)
+                token = None
+        if not token:
+            token, err = login(session, a)
+            if err:
+                return False, err
+            put_cached_token(phone, token)
+            lines.append('登录: 成功（已写入环境变量缓存）')
         h = auth_headers(token)
-        lines.append('登录: 成功')
 
         # 2. 用户信息
         time.sleep(random.uniform(0.5, 1.2))

@@ -13,6 +13,8 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 
 """
+name: 小米社区
+cron: 0 8 * * *
 小米社区微信小程序动态 code 版（appid wx240a4a764023c444）
 
 功能：
@@ -56,9 +58,11 @@ APP_NAME = "小米社区"
 APPID = "wx240a4a764023c444"
 
 SERVERS = [
-    "127.0.0.1:8088",
+    (os.getenv("YYB_BASE") or "").strip().rstrip("/"),
 ]
 
+# --- 适配补丁：原脚本硬编码作者内网地址 127.0.0.1:8088，改为读 YYB_BASE ---
+# 保留 CODE_SERVER 作为显式覆盖（一般不用设）
 if os.getenv("CODE_SERVER"):
     SERVERS = [os.getenv("CODE_SERVER")]
 
@@ -75,8 +79,6 @@ REQUEST_TIMEOUT = 30
 ACCOUNT_BASE = "https://account.xiaomi.com"
 BASE_URL = "https://api.vip.miui.com"
 
-WX_CODE_URL = "http://{server}/login"
-WX_USERINFO_URL = "http://{server}/wx/getuserinfo"
 WX_CODE_V2_URL = f"{ACCOUNT_BASE}/pass/sns/wxapp/v2/code"
 TOKEN_LOGIN_URL = f"{ACCOUNT_BASE}/pass/sns/wxapp/v3/tokenLogin"
 SERVICE_LOGIN_URL = f"{ACCOUNT_BASE}/pass/serviceLogin"
@@ -351,7 +353,7 @@ def get_code(server: str) -> str | None:
     """从 YYB Go 取微信 code
 
     必需环境变量：
-      YYB_BASE  YYB 服务地址，例如 http://127.0.0.1:8000
+      YYB_BASE  YYB 服务地址，例如 http://192.168.31.102:6712
       YYB_REF   YYB 账号 ID
     可选：
       YYB_TOKEN  YYB 协议令牌（服务端开启鉴权时填写）
@@ -393,29 +395,125 @@ def get_code(server: str) -> str | None:
     except Exception as exc:
         print(f"❌ [授权] YYB 取码异常: {exc}")
         return None
+# ============================================================
+# YYB 取码重试（本脚本自带，不依赖共享模块）
+# 青龙按文件路径执行脚本，import 同目录模块不可靠，故内联。
+# ============================================================
+YYB_RETRY_TIMES = int(os.getenv("YYB_RETRY_TIMES", "3") or 3)
+YYB_RETRY_BASE = float(os.getenv("YYB_RETRY_BASE", "3") or 3)
+
+
+def _yyb_pending_file() -> str:
+    """记录"今天没取到码"的站位，下一轮优先重试。"""
+    d = os.getenv("YYB_PENDING_DIR", "").strip()
+    if not d:
+        d = os.path.join(os.path.expanduser("~"), ".yyb_pending")
+    try:
+        os.makedirs(d, exist_ok=True)
+    except Exception:
+        return ""
+    return os.path.join(d, "code_pending.txt")
+
+
+def _yyb_mark_pending(name: str, reason: str) -> None:
+    p = _yyb_pending_file()
+    if not p:
+        return
+    try:
+        with open(p, "a", encoding="utf-8") as f:
+            f.write("%s\t%s\t%s\n" % (name, datetime.now().isoformat(), reason[:120]))
+        print(f"📝 [重试] 已记入待重试队列: {p}")
+    except Exception:
+        pass
+
+
+def _yyb_clear_pending(name: str) -> None:
+    p = _yyb_pending_file()
+    if not p or not os.path.exists(p):
+        return
+    try:
+        keep = []
+        with open(p, encoding="utf-8") as f:
+            for line in f:
+                if not line.startswith(name + "\t"):
+                    keep.append(line)
+        with open(p, "w", encoding="utf-8") as f:
+            f.writelines(keep)
+    except Exception:
+        pass
+
+
+def get_code_with_retry(server: str) -> str | None:
+    """带指数退避的取码。
+
+    取码失败（429 频控 / 502 / 超时）时不再直接放弃：
+      - 按 YYB_RETRY_BASE 递增等待后重试 YYB_RETRY_TIMES 次
+      - 仍失败则记入 pending，下次运行优先重试
+    注意：不对 429 做激进重试（会加重频控），等待时间随次数放大。
+    """
+    wait = YYB_RETRY_BASE
+    for attempt in range(1, YYB_RETRY_TIMES + 1):
+        code = get_code(server)
+        if code:
+            _yyb_clear_pending(APP_NAME)
+            return code
+        if attempt >= YYB_RETRY_TIMES:
+            break
+        print(f"⏳ [重试] 取码失败，{wait:.0f}s 后第 {attempt}/{YYB_RETRY_TIMES - 1} 次重试")
+        time.sleep(wait)
+        wait *= 3
+
+    print(f"❌ [重试] {YYB_RETRY_TIMES} 次仍未取到 code")
+    _yyb_mark_pending(APP_NAME, "get_code exhausted")
+    return None
 
 
 def get_userinfo_blob(server: str) -> Dict[str, Any] | None:
-    """从 code 服务取微信 getUserInfo 加密资料（登录前写 userInfo cookie，否则 tokenLogin 302）"""
-    url = f"http://{server}/wx/getuserinfo"
+    """从 YYB 取微信 getUserInfo 资料（登录前写 userInfo cookie，否则 tokenLogin 302）
+
+    ⚠️ 未完全适配：YYB 的 POST /wx/getuserinfo 只返回
+       {"openid":..., "user_info":{"nick_name","head_img_url","ret","msg"}}
+    而本函数需要的是旧 code_server 那套 encryptUserInfo 产物：
+       encryptedData / iv / signature / cloud_id / rawData
+    YYB 没有对应字段，也不该凭空拼（signature 必须由微信侧生成，自造会被服务端拒）。
+    若要复活此站，需改用 /wxapp/operateWxData 带完整 payload 自行获取，
+    或按脚本头部说明在真机登录一次生成首登票据。
+
+    这里保留探测代码：一旦 YYB 补上这些字段就直接可用；没有就如实返回 None，
+    由调用方走降级路径，而不是喂一个假 blob 让后续 302。
+    """
+    base = (os.getenv("YYB_BASE") or "").strip().rstrip("/")
+    ref = (os.getenv("YYB_REF") or "").strip()
+    if not base or not ref:
+        print("❌ [授权] 未配置 YYB_BASE 或 YYB_REF 环境变量")
+        return None
+
+    url = base + "/wx/getuserinfo"
     try:
+        headers = {"Content-Type": "application/json"}
+        token = (os.getenv("YYB_TOKEN") or "").strip()
+        if token:
+            headers["Authorization"] = "Bearer " + token
         response = direct_session().post(
             url,
-            json={"appid": APPID},
-            headers={"Content-Type": "application/json"},
+            json={"ref": ref},
+            headers=headers,
             timeout=20,
         )
         data = response.json()
-        inner = safe_data(data)
-        if data.get("status") is False or not inner or not inner.get("encryptedData"):
-            print(f"⚠️ [授权] getUserInfo 资料不可用: {json_preview(data, 200)}")
+        inner = data.get("data") or {}
+
+        # YYB 当前只给 user_info 明文，缺加密包
+        if not inner.get("encryptedData"):
+            print("⚠️ [授权] YYB /wx/getuserinfo 不含 encryptedData/iv/signature，"
+                  "本机无法构造 getUserInfo 加密资料")
+            print(f"     实际返回: {json_preview(data, 200)}")
             return None
 
         try:
             profile = json.loads(inner.get("data") or "{}")
         except Exception:
             profile = {}
-        # rawData 用微信原样返回串（保持 signature 有效）；cloud_id → cloudID
         return {
             "cloudID": inner.get("cloud_id"),
             "encryptedData": inner.get("encryptedData"),
@@ -749,7 +847,7 @@ def set_cached_token(server: str, token: str, expire_time: str, extra: Dict[str,
 
 def login_with_cache(server: str, session: XiaomiSession, proxies: Dict[str, str] | None) -> Tuple[str | None, Dict[str, Any] | None]:
     """缓存里存的是 passToken/userId/cUserId 首登票据（供 tokenLogin 302 兜底），登录链每次走 code"""
-    code = get_code(server)
+    code = get_code_with_retry(server)
     if not code:
         return None, None
 
