@@ -1,83 +1,41 @@
 # ============================================================
-# 凭证 / 缓存文件 —— 含 token、cookie、手机号，绝对不能提交
+# 公开发布范围：只发布「成品脚本」
+#
+#   code_scripts/*.py          可运行的 YYB 取码脚本
+#   code_scripts/pending/*.py  待验证脚本（保留，供参考）
+#   scripts/*.py               非 YYB 成品脚本
+#   scripts/pending/*.py       待适配脚本
+#   各目录 README.md           仅目录说明
+#
+# 其余一律不入库：文档、清单、分析、中间产物、历史版本、
+# 运维脚本、凭据、日志、运行状态、第三方采集。
 # ============================================================
-# 联通：token_online / appId / city_info 明文缓存（联通全套任务本.py:332）
-unicom_token_cache.json
-# 联通：海岛逐浪中奖记录缓存（联通全套任务本.py:303）
-unicom_prize_cache.json
-# 电信：loginSuccessResult.token / userId 明文缓存（电信全任务.py:2624）
-chinaTelecom_cache.json
-# 小蚕：账号 token（xc.py:135 env_data 的兜底文件）
-xcbwc_data.json
-accounts.json
-# 金价监控等脚本的本地配置（可能含钉钉机器人密钥）
-config.json
-config.yaml
 
-# ============================================================
-# 运行时状态文件（含手机号，内容是 JSON 不是日志）
-# ============================================================
-# 电信：话费兑换去重记录（电信全任务.py:381）
-chinaTelecom_huafei_state.json
-# 电信：旧版本用 .log 后缀存同一份数据，兼容读取但不新写
-电信金豆换话费.log
-电信金豆换话费2.log
-
-# 联通：家乡打卡上传素材，运行时自动生成（联通全套任务本.py:3689）
-unicom_hometown_material.jpg
-# 联通：AI 入戏用的本地人脸图（联通全套任务本.py:312 face_images/）
-face_images/
-
-# ============================================================
-# AI 协作专用（.ai/ 目录，不会被任何脚本加载）
-# ============================================================
-# 青龙面板地址 / 应用凭证 / 各脚本环境变量值等参数备忘，供 AI 读写
-/.ai/
-
-# ============================================================
-# 采集区（外部仓库克隆/清单/调试残留，与项目脚本隔离，不入库）
-# ============================================================
-采集/
-# 清单生成产物（_build_table.py 输出，与采集/ 同性质）
-/pending/
-
-# ============================================================
-# Python
-# ============================================================
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-build/
-dist/
-*.egg-info/
-.venv/
-venv/
-env/
-
-# ============================================================
-# IDE
-# ============================================================
-.idea/
-.vscode/
-*.swp
-*.swo
-
-# APK 等二进制安装包（189M，不入库）
-安装包/
-
-# ============================================================
-# 本地分析、测试和历史实现，不发布到公开库
-# ============================================================
+# ---- 内部资料（本地保留，不发布）----
 /服务/
 /archive/
 /code_scripts/archive/
 /scripts/archive/
-/scripts/pending/
+/.ai/
+/采集/
+/安装包/
+/helmd-cases/
+/.idea/
+/.vscode/
 
-# 正式脚本必须独立；code_scripts/pending/ 不受根目录 /pending/ 规则影响。
-# 运行日志、实际环境文件、私钥和本地恢复包不得入库。
+# ---- 开发中间产物 ----
+_*.py
+_*.json
+_*.txt
+/_manifest.json
+/_bak_yyb/
+/_bak_cronhdr/
+/_bak_callpatch/
+/_piptmp/
+/_ssh/
+/.claude/
+
+# ---- 运行态产物（含凭据，绝不入库）----
 *.log
 .env
 .env.*
@@ -85,37 +43,34 @@ env/
 *.pem
 *.key
 *.bundle
-/_manifest.json
+config.json
+config.yaml
+accounts.json
+unicom_token_cache.json
+unicom_prize_cache.json
+chinaTelecom_cache.json
+chinaTelecom_huafei_state.json
+xcbwc_data.json
+face_images/
 
-# ============================================================
-# 本地开发产物（不入库，仓库只推 scripts/ 最终脚本）
-# ============================================================
-_*.py
+# ---- Python / IDE ----
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+build/
+dist/
+*.egg-info/
+.venv/
+venv/
+*.swp
+*.swo
 
-# ============================================================
-# 运维临时产物 / 凭据（绝对不能入库）
-# ============================================================
-# SSH 私钥与公钥（用于登录 YYB 宿主机改配置）
-_ssh/
-# YYB 协议令牌明文
-_yyb_token.txt
-# 脚本批量改造前的备份目录
-_bak_yyb/
-_bak_cronhdr/
-_bak_callpatch/
-# pip 安装临时目录
-_piptmp/
-# 排期/状态/日志快照（运行态数据）
-_cron_plan.json
-_script_cron_map.json
-_script_cn_names.json
-_code_crons.json
-_code_status.json
-_code_logs_snapshot.json
-_stop_ids.json
-_crons_backup_before_schedule.json
-findings.json
-hypotheses.json
-helmd-cases/
+# ---- 旧根目录兼容副本（已并入 scripts/，不再发布）----
+others.md
+/52破解签到.py
+/xc.js
 
-scripts/__pycache__/
+# ---- 说明 ----
+# code_scripts/pending/ 下的脚本属于「待验证成品」，随库发布；
+# 根目录 /pending/（论坛待适配清单）是待办素材，不发布。

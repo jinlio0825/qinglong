@@ -56,3 +56,9 @@ QYWX_TOKEN     = <企业微信机器人 key>
 
 本目录所有脚本**不需要微信 code**：凭据直接来自抓包或账密，
 可完全脱离微信环境在青龙跑。code_scripts/ 则依赖 YYB 取码服务。
+
+## 其他子目录
+
+- `pending/` 待适配清单
+- `monitoring/` 监控推送类
+- `other_platforms/` 非青龙平台脚本
