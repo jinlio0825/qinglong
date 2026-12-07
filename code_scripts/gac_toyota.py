@@ -14,8 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """广汽丰田新能源动态 code 版
 name: 广汽丰田新能源
-cron: 45 8 * * *
-
+cron: 55 8 * * *
 功能：
   1. 四端口本地服务获取微信 code
   2. 小程序 code 登录换 xcxToken

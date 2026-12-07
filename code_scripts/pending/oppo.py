@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: OPPO商城
-cron: 0 7 * * *
+cron: 54 6 * * *
 OPPO 小程序会员 code 版
 
 功能：

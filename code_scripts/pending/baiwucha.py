@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 白雾茶
-cron: 15 6 * * *
+cron: 3 9 * * *
 白雾茶（霸王茶姬 qmai 平台）动态 code 版
 
 功能：

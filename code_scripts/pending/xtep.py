@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 特步
-cron: 15 8 * * *
+cron: 11 8 * * *
 特步会员中心小程序动态 code 版
 
 功能：

@@ -14,8 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """东风日产人车生活动态 code 版
 name: 东风日产人车生活
-cron: 15 6 * * *
-
+cron: 4 6 * * *
 功能：
   1. 四端口本地服务获取微信 code
   2. /toc-login-service/nissan/v2/user/login/{code} 换 oneid + api_token

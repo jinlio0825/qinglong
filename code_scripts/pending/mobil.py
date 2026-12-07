@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 美孚臻享俱乐部
-cron: 0 8 * * *
+cron: 9 8 * * *
 美孚臻享俱乐部 code 版
 
 功能：

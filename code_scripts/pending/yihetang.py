@@ -23,7 +23,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 益禾堂
-cron: 30 6 * * *
+cron: 25 6 * * *
 益禾堂小程序（企迈 qmai 平台 + 兑吧 duiba 活动）签到动态 code 版
 
 功能：

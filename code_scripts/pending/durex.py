@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 杜蕾斯
-cron: 45 7 * * *
+cron: 42 7 * * *
 杜蕾斯会员中心微信小程序动态 code 版（appid wxe11089c85860ec02，vip.ixiliu.cn 后端）
 
 功能：

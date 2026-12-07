@@ -14,8 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """万家乐会员俱乐部动态 code 版
 name: 万家乐
-cron: 15 6 * * *
-
+cron: 20 9 * * *
 功能：
   1. 四端口本地服务获取微信 code
   2. /wd-member/member/login 使用 code 换 sessionId（服务端不下 Set-Cookie，自己拼 Cookie 头）

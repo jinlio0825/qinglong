@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 华润通文体未来荟
-cron: 45 7 * * *
+cron: 46 7 * * *
 华润通文体未来荟小程序签到动态 code 版
 
 功能：

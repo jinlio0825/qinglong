@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 杰士邦安心
-cron: 45 6 * * *
+cron: 50 6 * * *
 杰士邦安心福利社小程序动态 code 版
 
 功能：

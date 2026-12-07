@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 迪卡侬
-cron: 0 8 * * *
+cron: 48 7 * * *
 迪卡侬小程序动态 code 版
 
 功能：

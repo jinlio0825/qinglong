@@ -14,8 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """骁龙骁友会动态 code 版
 name: 骁龙骁友会
-cron: 15 6 * * *
-
+cron: 6 6 * * *
 功能：
   1. 四端口本地服务获取微信 code
   2. /api/user/getOpenId 使用 code 换 userId/sessionKey/openId（三件套放请求头 + md5 签名）

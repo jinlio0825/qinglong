@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 海信
-cron: 0 7 * * *
+cron: 52 6 * * *
 海信爱家（公众号会员中心）动态 code 版
 
 功能：

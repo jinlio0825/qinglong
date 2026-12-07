@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 谷雨
-cron: 30 8 * * *
+cron: 34 8 * * *
 谷雨小程序动态 code 版
 
 功能：

@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 绝味鸭脖
-cron: 45 6 * * *
+cron: 33 6 * * *
 绝味鸭脖小程序30天连续签到挑战动态 code 版
 
 功能：

@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 长虹美菱
-cron: 0 7 * * *
+cron: 56 6 * * *
 长虹美菱小程序动态 code 版
 
 ⚠️ 登录接口为推断，未经真机验证，失败请抓包核对（源脚本为抓包 token 型，无登录调用；

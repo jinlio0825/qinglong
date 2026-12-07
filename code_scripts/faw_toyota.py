@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 一汽丰田丰享汇
-cron: 30 8 * * *
+cron: 36 8 * * *
 一汽丰田丰享汇动态 code 版
 
 功能：

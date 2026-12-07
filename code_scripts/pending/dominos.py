@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 达美乐
-cron: 15 8 * * *
+cron: 13 8 * * *
 达美乐披萨小程序动态 code 版
 
 ⚠️ 登录接口为推断，未经真机验证，失败请抓包核对（源脚本为抓包 gameDone body 型，

@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 蜜雪冰城
-cron: 30 6 * * *
+cron: 29 6 * * *
 蜜雪冰城小程序动态 code 版
 
 ⚠️ 实测 2026-09-09：登录/code2Session/用户信息/雪王铺均正常；签到接口被服务端版本闸门拦截（"请升级至最新版本"），

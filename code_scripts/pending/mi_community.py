@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 小米社区
-cron: 0 8 * * *
+cron: 5 8 * * *
 小米社区微信小程序动态 code 版（appid wx240a4a764023c444）
 
 功能：

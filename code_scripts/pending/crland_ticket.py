@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 华润壹票达
-cron: 30 7 * * *
+cron: 19 7 * * *
 华润壹票达小程序动态 code 版
 
 功能：

@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 塔斯汀
-cron: 30 7 * * *
+cron: 23 7 * * *
 塔斯汀中国汉堡动态 code 版
 
 功能：

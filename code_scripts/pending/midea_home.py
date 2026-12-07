@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 美的美居
-cron: 15 7 * * *
+cron: 58 6 * * *
 美的美居小程序动态 code 版
 
 功能：

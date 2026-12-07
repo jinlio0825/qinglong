@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 马伍旺饮料厂
-cron: 0 6 * * *
+cron: 1 9 * * *
 馬伍旺饮料厂（qmai）code 版
 
 功能：

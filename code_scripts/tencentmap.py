@@ -14,8 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """腾讯地图动态 code 版
 name: 腾讯地图
-cron: 0 6 * * *
-
+cron: 2 6 * * *
 功能：
   1. 四端口本地服务获取微信 code
   2. /minLogin/v2/login 用 code(auth_code) 换会话（SHA256 mapservice 签名）

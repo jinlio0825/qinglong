@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 雪花
-cron: 45 7 * * *
+cron: 40 7 * * *
 雪花勇闯天涯superX小程序动态 code 版
 
 功能：

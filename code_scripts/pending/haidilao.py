@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 海底捞
-cron: 45 6 * * *
+cron: 31 6 * * *
 海底捞火锅小程序动态 code 版
 
 功能：

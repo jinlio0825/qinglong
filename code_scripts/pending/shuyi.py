@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 书亦烧仙草
-cron: 30 8 * * *
+cron: 32 8 * * *
 书亦烧仙草微信小程序动态 code 版（每日签到得积分）
 
 功能：

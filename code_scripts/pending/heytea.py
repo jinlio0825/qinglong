@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 喜茶
-cron: 45 7 * * *
+cron: 44 7 * * *
 喜茶小程序动态 code 版
 
 功能：

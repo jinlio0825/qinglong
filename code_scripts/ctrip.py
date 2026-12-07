@@ -14,8 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """携程会员(xchy 惠 YadCard)动态 code 版
 name: 携程
-cron: 45 8 * * *
-
+cron: 38 8 * * *
 功能：
   1. 四端口本地服务获取微信 code
   2. PASSPORT 三步登录: wechatLogin → authenticate → thirdPartyLogin 换 cticket

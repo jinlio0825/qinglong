@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 薇诺娜
-cron: 15 7 * * *
+cron: 17 7 * * *
 薇诺娜专柜商城小程序动态 code 版
 
 功能：

@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 敷尔佳
-cron: 45 8 * * *
+cron: 24 9 * * *
 敷尔佳小程序（有赞商城）动态 code 版
 
 功能：

@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 全棉时代
-cron: 0 6 * * *
+cron: 57 8 * * *
 全棉时代 code 版
 
 功能：

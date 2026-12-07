@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 富士
-cron: 0 8 * * *
+cron: 7 8 * * *
 富士instax玩拍由我俱乐部 code 版
 
 功能：

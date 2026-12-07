@@ -14,7 +14,7 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 """
 name: 君品荟
-cron: 30 6 * * *
+cron: 8 6 * * *
 君品荟（酒谷之旅）小程序动态 code 版
 
 功能：
