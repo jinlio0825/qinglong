@@ -55,6 +55,79 @@ from urllib.parse import quote
 import requests
 
 
+
+# ============================================================
+# token 双层缓存：文件(主) + 青龙环境变量(镜像)
+#   文件最快优先；镜像兜底（容器重建后文件丢失时）；
+#   只有 YYB 取码+登录成功后才写；任何失败都不动缓存。
+# 依赖面板变量 QL_OPENAPI_ID / QL_OPENAPI_SECRET（缺省则镜像停用）
+# ============================================================
+_QLAPI = (os.getenv("QL_API_BASE") or "http://127.0.0.1:5700").rstrip("/")
+_QLID = (os.getenv("QL_OPENAPI_ID") or "").strip()
+_QLSEC = (os.getenv("QL_OPENAPI_SECRET") or "").strip()
+_CACHE_ENV = os.getenv("QL_TOKEN_CACHE_ENV") or "QL_CODE_TOKENS"
+
+
+def _ql_bearer():
+    if not _QLID or not _QLSEC:
+        return None
+    try:
+        r = requests.get("%s/open/auth/token?client_id=%s&client_secret=%s"
+                         % (_QLAPI, _QLID, _QLSEC), timeout=8)
+        d = r.json()
+        if d.get("code") == 200:
+            return d["data"]["token"]
+    except Exception:
+        pass
+    return None
+
+
+def _env_cache_load():
+    tk = _ql_bearer()
+    if not tk:
+        return None
+    try:
+        r = requests.get("%s/open/envs?searchValue=%s" % (_QLAPI, _CACHE_ENV),
+                         headers={"Authorization": "Bearer " + tk}, timeout=8)
+        for e in r.json().get("data") or []:
+            if e.get("name") == _CACHE_ENV:
+                raw = (e.get("value") or "").strip()
+                if raw:
+                    d = json.loads(raw)
+                    if isinstance(d, dict):
+                        return d
+                break
+    except Exception:
+        pass
+    return None
+
+
+def _env_cache_save(cache: dict) -> bool:
+    tk = _ql_bearer()
+    if not tk:
+        return False
+    try:
+        r = requests.get("%s/open/envs?searchValue=%s" % (_QLAPI, _CACHE_ENV),
+                         headers={"Authorization": "Bearer " + tk}, timeout=8)
+        eid = None
+        for e in r.json().get("data") or []:
+            if e.get("name") == _CACHE_ENV:
+                eid = e.get("id"); break
+        body = json.dumps(cache, ensure_ascii=False)
+        if eid:
+            req = requests.put(_QLAPI + "/open/envs", timeout=10,
+                               json=[{"id": eid, "name": _CACHE_ENV, "value": body}],
+                               headers={"Authorization": "Bearer " + tk})
+        else:
+            req = requests.post(_QLAPI + "/open/envs", timeout=10,
+                                json=[{"name": _CACHE_ENV, "value": body}],
+                                headers={"Authorization": "Bearer " + tk})
+        return req.json().get("code") == 200
+    except Exception:
+        return False
+
+
+
 APP_NAME = "海信爱家会员中心"
 APPID = "wx3b97b20380656267"
 
@@ -629,22 +702,47 @@ def api_post(server: str, url: str, token: str, proxies: Dict[str, str] | None, 
 
 # ====================== Token缓存管理 ======================
 def load_token_cache() -> Dict[str, Any]:
+    """双层读取：文件缓存(主) + 环境变量镜像(兜底)。镜像有而文件缺的条目回补。"""
+    file_cache: Dict[str, Any] = {}
     try:
         if os.path.exists(COOKIE_FILE):
             with open(COOKIE_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
+                d = json.load(f)
+                if isinstance(d, dict):
+                    file_cache = d
     except Exception as exc:
-        print(f"⚠️ [缓存] 读取失败: {exc}")
-    return {}
+        print(f"⚠️ [缓存] 文件读取失败: {exc}")
+    mirror = _env_cache_load()
+    merged = dict(file_cache)
+    if mirror:
+        back = {k: v for k, v in mirror.items() if k not in merged}
+        if back:
+            merged.update(back)
+            print(f"✅ [缓存] 从环境变量镜像回补 {len(back)} 条")
+            try:
+                os.makedirs(os.path.dirname(COOKIE_FILE), exist_ok=True)
+                with open(COOKIE_FILE, "w", encoding="utf-8") as f:
+                    json.dump(merged, f, ensure_ascii=False, indent=2)
+            except Exception:
+                pass
+    return merged
+
 
 
 def save_token_cache(cache: Dict[str, Any]) -> None:
+    """双层写入：文件先写，镜像后写；镜像失败不影响文件层。"""
     try:
         with open(COOKIE_FILE, "w", encoding="utf-8") as f:
             json.dump(cache, f, ensure_ascii=False, indent=2)
-        print("✅ [缓存] Token保存成功")
+        print("✅ [缓存] Token保存成功（文件）")
     except Exception as exc:
-        print(f"❌ [缓存] 保存失败: {exc}")
+        print(f"❌ [缓存] 文件保存失败: {exc}")
+        return
+    if _env_cache_save(cache):
+        print("✅ [缓存] Token镜像到环境变量")
+    else:
+        print("⚠️ [缓存] 环境变量镜像跳过（未配置 QL_OPENAPI_* 或失败）")
+
 
 
 def get_cached_token(server: str) -> str | None:
