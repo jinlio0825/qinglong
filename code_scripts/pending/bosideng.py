@@ -150,7 +150,7 @@ ENABLE_DIRECT_FALLBACK = True
 REQUEST_TIMEOUT = 30
 
 BASE_URL = "https://gwuop.bsdits.cn"
-LOGIN_URL = f"{BASE_URL}/points-mall/front/login"
+LOGIN_URL = f"{BASE_URL}/crm_activity/extreme/cold/weChat/code2session"
 RECORD_URL_TEMPLATE = f"{BASE_URL}/points-mall/front/member/{{union_id}}/activities/1/records"
 SIGN_URL = f"{BASE_URL}/points-mall/front/points/"
 CACHE_DIR = os.environ.get("CODE_CACHE_DIR", os.path.join(os.path.expanduser("~"), "Documents", "写代码"))
@@ -619,13 +619,15 @@ def extract_union_id(data: Any) -> str:
 
 
 def login_by_code(server: str, code: str, proxies: Dict[str, str] | None) -> Tuple[str | None, Dict[str, Any] | None]:
+    """code2session（2026-12 反编译 vendor.js:18924 确认）：
+    GET {gwUrl}/crm_activity/extreme/cold/weChat/code2session?code=<wx.login code>
+    """
     try:
-        print("🔐 [登录] 使用 code 换 token")
+        print("🔐 [登录] code2session (GET)")
         response = request_with_proxy(
-            "POST",
-            LOGIN_URL,
+            "GET",
+            LOGIN_URL + "?code=" + code,
             headers=common_headers(),
-            json={"code": code, "appId": APPID, "loginType": "MiniProgram"},
             proxies=proxies,
             server=server,
         )

@@ -156,8 +156,8 @@ PROXY_FETCH_INTERVAL = 3
 ENABLE_DIRECT_FALLBACK = True
 REQUEST_TIMEOUT = 30
 
-BASE_URL = "https://scrm-prod.shuyi.org.cn"
-LOGIN_URL = f"{BASE_URL}/saas-gateway/api/agg-trade/v1/wechat/login"
+BASE_URL = "https://miniscrm-prod.shuyi.org.cn"
+LOGIN_URL = f"{BASE_URL}/saas-gateway/api/mini-app/v1/account/login"
 GET_VCODE_URL = f"{BASE_URL}/saas-gateway/api/agg-trade/v1/signIn/getVCode"
 CHECK_VCODE_URL = f"{BASE_URL}/saas-gateway/api/agg-trade/v1/signIn/checkVCode"
 SIGN_IN_URL = f"{BASE_URL}/saas-gateway/api/agg-trade/v1/signIn/insertSignInV3"
@@ -598,9 +598,13 @@ def login_by_code(server: str, code: str, proxies: Dict[str, str] | None) -> Tup
             headers=common_headers(),
             json={
                 "code": code,
-                "appId": APPID,
-                "channel": "wechat_micro",
-                "terminalCode": "member_wechat_micro",
+                "showToken": "1",
+                "inviterMemberId": "",
+                "projectId": "",
+                "inviterEncryptMemberId": "",
+                "qrPromoteId": "",
+                "channelId": "",
+                "logInAgain": "",
             },
             proxies=proxies,
             server=server,

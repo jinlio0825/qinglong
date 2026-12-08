@@ -150,7 +150,8 @@ ENABLE_DIRECT_FALLBACK = True
 REQUEST_TIMEOUT = 30
 
 BASE_URL = "https://superapp-public.kiwa-tech.com"
-LOGIN_URL = f"{BASE_URL}/api/gateway/login/center/login/wechatLogin"
+LOGIN_URL = f"{BASE_URL}/api/gateway/login/center/login/v2/wechatLogin"
+GET_OPENID_URL = f"{BASE_URL}/CaterWeixin/ws/external/getId.json"
 SIGN_URL = f"{BASE_URL}/activity/wxapp/signin/signin"
 FRAGMENT_URL = f"{BASE_URL}/activity/wxapp/signin/queryFragment"
 MEMBER_INFO_URL = f"{BASE_URL}/activity/wxapp/applet/queryMemberCacheInfo"
@@ -578,8 +579,35 @@ def extract_token(data: Any) -> str | None:
 
 
 def login_by_code(server: str, code: str, proxies: Dict[str, str] | None) -> Tuple[str | None, Dict[str, Any] | None]:
+    """两步登录（2026-12 反编译还原）：
+    1. getId.json: wx.login code → openId + unionid
+    2. wechatLogin v2: openId + unionid → token
+    """
     try:
-        print("🔐 [登录] 使用 code 换 token")
+        # 步骤1: code 换 openId/unionid
+        print("🔐 [登录] 步骤1: getId.json (code → openId/unionid)")
+        resp1 = request_with_proxy(
+            "POST",
+            GET_OPENID_URL,
+            headers=common_headers(),
+            json={"code": code},
+            proxies=proxies,
+            server=server,
+        )
+        try:
+            d1 = resp1.json()
+        except Exception:
+            print(f"❌ [登录] getId 响应非 JSON: {resp1.text[:200]}")
+            return None, None
+        open_id = d1.get("openid") or d1.get("openId") or ""
+        union_id = d1.get("unionid") or d1.get("unionId") or ""
+        if not open_id:
+            print(f"❌ [登录] getId 未返回 openid: {json_preview(d1)}")
+            return None, d1
+        print(f"✅ [登录] openid 获取成功: {mask(open_id)}")
+
+        # 步骤2: openId + unionid → token
+        print("🔐 [登录] 步骤2: wechatLogin v2 (openId+unionid → token)")
         response = request_with_proxy(
             "POST",
             LOGIN_URL,
@@ -588,14 +616,14 @@ def login_by_code(server: str, code: str, proxies: Dict[str, str] | None) -> Tup
                 "type": 1,
                 "country": "CN",
                 "codeType": 1,
-                "code": code,
                 "business": "登录",
                 "terminal": "会员小程序",
+                "openId": open_id,
+                "uid": union_id,
             },
             proxies=proxies,
             server=server,
         )
-
         try:
             data = response.json()
         except Exception:
