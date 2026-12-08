@@ -133,7 +133,7 @@ def _env_cache_save(cache: dict) -> bool:
 
 
 APP_NAME = "古井贡酒会员中心小程序"
-APPID = "wxba9855bdb1a45c8e"
+APPID = "wxd716182d360ac1fa"
 
 SERVERS = [
     (os.getenv("YYB_BASE") or "").strip().rstrip("/"),
@@ -154,15 +154,15 @@ PROXY_FETCH_INTERVAL = 3
 ENABLE_DIRECT_FALLBACK = True
 REQUEST_TIMEOUT = 30
 
-BASE_URL = "https://scrm.gujing.com/gujing_scrm/wxclient"
-LOGIN_URL = f"{BASE_URL}/login"  # ⚠️ 推断接口
-LOGIN_INFO_URL = f"{BASE_URL}/login/info"
-SIGN_SEARCH_URL = f"{BASE_URL}/mkt/activities/sign:search"
-SIGN_JOIN_URL = f"{BASE_URL}/mkt/activities/sign:join"
-LUCKY_SEARCH_URL = f"{BASE_URL}/mkt/activities/lucky:search"
-LUCKY_JOIN_URL = f"{BASE_URL}/mkt/activities/lucky:join"
-RED_PACKET_URL = f"{BASE_URL}/mkt/activities/red_packet:join"
-MEMBER_INFO_URL = f"{BASE_URL}/member/info"
+BASE_URL = "https://rs-lpsc.gujing.com"
+LOGIN_URL = f"{BASE_URL}/p-api/wechat/user/auth/mini"
+LOGIN_INFO_URL = f"{BASE_URL}/api/crm/iactivity/signInActivity/detail"
+SIGN_SEARCH_URL = f"{BASE_URL}/api/crm/iactivity/signInActivity/detail"
+SIGN_JOIN_URL = f"{BASE_URL}/api/crm/iactivity/signInActivity/participate"
+LUCKY_SEARCH_URL = f"{BASE_URL}/api/crm/iactivity/raffleActivity/detail"
+LUCKY_JOIN_URL = f"{BASE_URL}/api/crm/iactivity/raffleActivity/participate"
+RED_PACKET_URL = f"{BASE_URL}/api/crm/iactivity/activities/red_packet:join"
+MEMBER_INFO_URL = f"{BASE_URL}/api/crm/rest/v2/customer/info"
 
 # 活动参数（照源脚本原值）
 SIGN_ACTIVITY_ID = "110001000"
@@ -555,8 +555,8 @@ def common_headers(token: str | None = None) -> Dict[str, str]:
     headers = {
         "Accept": "application/json, text/plain, */*",
         "Content-Type": "application/json;charset=utf-8",
-        "Origin": "https://scrm.gujing.com",
-        "Sec-Fetch-Site": "same-origin",
+        "Origin": f"https://servicewechat.com/{APPID}",
+        "Sec-Fetch-Site": "cross-site",
         "Sec-Fetch-Mode": "cors",
         "Sec-Fetch-Dest": "empty",
         "User-Agent": USER_AGENT,
@@ -564,7 +564,7 @@ def common_headers(token: str | None = None) -> Dict[str, str]:
         "Accept-Language": "zh-CN,zh-Hans;q=0.9",
     }
     if token:
-        headers["Access-Token"] = token
+        headers["Authorization"] = token
     return headers
 
 
@@ -621,28 +621,35 @@ def extract_member_id(data: Any) -> str | None:
 
 
 def login_by_code(server: str, code: str, proxies: Dict[str, str] | None) -> Tuple[str | None, Dict[str, Any] | None]:
+    """user/auth/mini（2026-12-08 反编译 common.js:1991-2014 确认）：
+    GET {rs-lpsc.gujing.com}/p-api/wechat/user/auth/mini?code=<wx.login code>&appId=<appid>&app=503
+    → {appId, openid, tenId, accessToken, unionid}
+    后续请求 Authorization: <accessToken>
+    旧域名 scrm.gujing.com/gujing_scrm/wxclient 已废弃！
+    """
     try:
-        print("🔐 [登录] 使用 code 换 Access-Token（推断接口）")
+        print("🔐 [登录] user/auth/mini (GET)")
         response = request_with_proxy(
-            "POST",
-            LOGIN_URL,
+            "GET",
+            LOGIN_URL + f"?code={code}&appId={APPID}&app=503",
             headers=common_headers(),
-            json={"code": code, "belongToId": 1},
             proxies=proxies,
             server=server,
         )
-
         try:
             data = response.json()
         except Exception:
             data = {"raw": response.text[:800]}
 
-        token = extract_token(data)
+        content = data.get("content") or {}
+        token = (content.get("accessToken") or data.get("accessToken") or
+                 data.get("access_token") or extract_token(data))
         if token:
-            print(f"✅ [登录] token 获取成功: {mask(token)}")
+            print(f"✅ [登录] accessToken 获取成功: {mask(token)}")
+            print(f"   openid: {mask(data.get('openid',''))}  tenId: {data.get('tenId','')}")
             return token, data
 
-        print(f"❌ [登录] 未识别 token 字段: {json_preview(data)}")
+        print(f"❌ [登录] 未识别 accessToken: {json_preview(data)}")
         return None, data
     except Exception as exc:
         print(f"❌ [登录] 请求异常: {exc}")
@@ -787,6 +794,15 @@ def login_with_cache(server: str, proxies: Dict[str, str] | None) -> Tuple[str |
     token, raw_login = login_by_code(server, code, proxies)
     if not token:
         return None, None, raw_login
+
+    # 新 API：登录后调 customer/info 获取 memberId
+    try:
+        info = api_get(server, MEMBER_INFO_URL, token, proxies)
+        member_id = extract_member_id(info) or ""
+        if member_id:
+            print(f"✅ [新API] memberId: {mask(member_id)}")
+    except Exception as exc:
+        print(f"⚠️ [新API] customer/info 异常: {exc}")
 
     expire_time = None
     if raw_login and isinstance(raw_login, dict):
@@ -971,8 +987,7 @@ def run_account(index: int, total: int, server: str) -> Dict[str, Any]:
 
     try:
         if not member_id:
-            result["error"] = "未获取到 memberId，登录可能失败或需抓包核对"
-            return result
+            print("⚠️ 未获取到 memberId，尝试继续（新 API 可能不需要）")
 
         result["loginRewardMsg"] = daily_login_reward(server, token, member_id, proxies)
 

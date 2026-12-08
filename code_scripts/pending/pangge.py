@@ -1,3 +1,9 @@
+# [2026-12-08 解包结论] 胖哥俩基于 namek SaaS 平台：
+#   登录入口是 H5 oauth（oauthByNamek 需要 H5 页面重定向的 oauthCode，非 wx.login code）
+#   updateByJsCode 端点存在但返回 10002「您没有访问权限」（需 namek 会话/session）
+#   会话建立流程复杂（tenantCode + namekOauth 页面流），纯脚本难复现。
+#   旧脚本的 /api/v1/member/wxlogin 已 404（端点删除）。
+
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
@@ -151,7 +157,7 @@ ENABLE_DIRECT_FALLBACK = True
 REQUEST_TIMEOUT = 30
 
 BASE_URL = "https://saash5.namek.com.cn"
-LOGIN_URL = f"{BASE_URL}/api/v1/member/wxlogin"
+LOGIN_URL = f"{BASE_URL}/api/v1/login/loginByCode"
 MEMBER_BY_TOKEN_URL = f"{BASE_URL}/api/v1/member/info/byToken?tenantId=24&agreementVer="
 PERSONAL_URL = f"{BASE_URL}/api/v1/member/index/personal?needPoints=1&needBalance=0&needCouponCount=1&needActivityCount=1&needFrozenState=0"
 CHECKIN_STATUS_URL = f"{BASE_URL}/api/v1/ope/checkin/100135/member?totalSignDayList="
@@ -587,6 +593,10 @@ def extract_token(data: Any) -> str | None:
         data.get("jwt"),
     ]
 
+    body = data.get("body")
+    if isinstance(body, dict):
+        candidates.insert(0, body.get("token"))
+
     inner = data.get("data")
     if isinstance(inner, dict):
         candidates.extend([
@@ -620,7 +630,7 @@ def login_by_code(server: str, code: str, proxies: Dict[str, str] | None) -> Tup
             LOGIN_URL,
             headers=common_headers(),
             json={
-                "code": code,
+                "jsCode": code,
                 "tenantId": TENANT_ID,
             },
             proxies=proxies,

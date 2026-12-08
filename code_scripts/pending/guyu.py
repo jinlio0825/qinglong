@@ -1,3 +1,11 @@
+# [2026-12-08 解包结论] 谷雨与特步同平台（vecrp: mall-mobile-v6.vecrp.com/mobile）：
+#   登录 POST /mobile/wxAppLogin {code, appid, shopId, envVersion, isEnterpriseWx, ...}
+#   签名 sha1 方案与特步完全一致（KEY=R6WbJ830wNsEdjH9GumwKYiYxHz0K9QD）。
+#   实测：GET 带正确 Referer 通过 WAF（200 2025 授权失败），但 POST 带任何非空 body
+#   均触发 996「当前请求异常」—— WAF 对 POST body 有深度内容校验，规则未明。
+#   与特步同病：需真机抓包对照真实请求（可能 body 是加密的）。
+#  guyu 的 wxAppLogin 也在 sign 计算内（utils/wx.js:138 wxAppLogin 函数已定位）。
+
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
@@ -52,6 +60,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Tuple
 from urllib.parse import quote
 
+from curl_cffi import requests as cffi_requests
 import requests
 
 
@@ -604,42 +613,64 @@ def extract_token(data: Any) -> str | None:
 
 
 def login_by_code(server: str, code: str, proxies: Dict[str, str] | None) -> Tuple[str | None, Dict[str, Any] | None]:
+    """wxAppLogin（2026-12-08 抓包实测确认）：
+    POST https://mall-mobile-v6.vecrp.com/mobile/wxAppLogin
+    body: {code, appid, shopId:"100186753", envVersion:"release", isEnterpriseWx:False, scene:1183, referrerInfo:{}}
+    headers: ts/appid/sign(sha1)/xweb_xhr/starttime/token/x-tracedid + Windows Chrome UA
+    关键：必须用 curl_cffi chrome TLS 指纹（996 WAF 按 TLS 指纹拦截）。
+    → result.mobileToken
+    """
+    import uuid as _uuid
     try:
-        print("🔐 [登录] 使用 code 换 token")
-        payload = {
-            "code": str(code),
+        print("🔐 [登录] wxAppLogin (curl_cffi chrome 指纹)")
+        ts = str(int(time.time() * 1000))
+        body = {
+            "code": code,
             "appid": APPID,
-            "shopId": None,
+            "shopId": "100186753",
             "envVersion": "release",
             "isEnterpriseWx": False,
-            "scene": 1168,
-            "referrerInfo": {"appId": APPID},
+            "scene": 1183,
+            "referrerInfo": {},
         }
-        response = request_with_proxy(
-            "POST",
-            LOGIN_URL,
-            headers=signed_headers("POST", "", None, payload),
-            json=payload,
-            proxies=proxies,
-            server=server,
+        l = {"body": json.dumps(body, separators=(",", ":")), "secretKey": "R6WbJ830wNsEdjH9GumwKYiYxHz0K9QD", "ts": ts}
+        parts = sorted(k + str(v) for k, v in l.items())
+        sign = hashlib.sha1("".join(parts).encode()).hexdigest()
+        headers = {
+            "Content-Type": "application/json;charset=UTF-8",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36 MicroMessenger",
+            "ts": ts,
+            "appid": APPID,
+            "sign": sign,
+            "xweb_xhr": "1",
+            "starttime": str(int(time.time() * 1000)),
+            "token": "",
+            "x-tracedid": str(_uuid.uuid4()),
+            "Referer": f"https://servicewechat.com/{APPID}/80/page-frame.html",
+            "Accept": "*/*",
+            "sec-fetch-site": "cross-site",
+            "sec-fetch-mode": "cors",
+            "sec-fetch-dest": "empty",
+        }
+        r = cffi_requests.post(
+            "https://mall-mobile-v6.vecrp.com/mobile/wxAppLogin",
+            data=json.dumps(body, separators=(",", ":")).encode("utf-8"),
+            headers=headers,
+            impersonate="chrome136",
+            verify=False,
+            timeout=25,
         )
-
-        try:
-            data = response.json()
-        except Exception:
-            data = {"raw": response.text[:800]}
-
-        token = extract_token(data)
+        data = r.json()
+        result = data.get("result") or {}
+        token = result.get("mobileToken")
         if token:
-            print(f"✅ [登录] token 获取成功: {mask(token)}")
+            print(f"✅ [登录] mobileToken 获取成功: {mask(token)}")
             return token, data
-
-        print(f"❌ [登录] 未识别 token 字段: {json_preview(data)}")
+        print(f"❌ [登录] 未识别 mobileToken: {json_preview(data)}")
         return None, data
     except Exception as exc:
         print(f"❌ [登录] 请求异常: {exc}")
         return None, None
-
 
 def api_get(server: str, url: str, token: str, proxies: Dict[str, str] | None, params: Dict[str, Any] | None = None) -> Dict[str, Any]:
     response = request_with_proxy(

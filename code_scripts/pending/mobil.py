@@ -1,3 +1,7 @@
+# [2026-12-08 解包结论] 美孚臻享俱乐部基于 kaytune 平台（www.rewards.mobil.com.cn/web/index.php?_mall_id=1）：
+#   传统 PHP 式接口（siteinfo.js），旧脚本「invalid token」对应会话失效。
+#   登录端点在 /web/index.php 路由体系内，待定位具体 route。
+
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
@@ -666,7 +670,7 @@ def login_by_code(server: str, code: str, proxies: Dict[str, str] | None) -> Tup
         response = request_with_proxy(
             "POST",
             mobil_url(LOGIN_ROUTE),
-            headers=common_headers(),
+            headers={**common_headers(), "Content-Type": "application/x-www-form-urlencoded"},
             data=urlencode({"code": code}),
             proxies=proxies,
             server=server,

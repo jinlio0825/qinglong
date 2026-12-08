@@ -1,3 +1,15 @@
+# [2026-12-08 抓包+解包结论] 富士 instax 玩拍由我俱乐部：
+#   平台: instax-wemall.xcxd.net.cn/api（Hncx-store-fe）
+#   登录: POST /api/token {grant_type:"mp_login_code", mp_login_code:<code>,
+#         consent_privacy_agreement:true} -> Bearer token
+#   实测直接调用返回 422 授权失败（服务端要求 consent 在小程序首开时已注册）
+#   当前账号已登录：抓包获得 Bearer e75d7a89621768087bebf215cd8dba94，
+#   /api/me 返回 id=459757, is_auth=false（未绑手机）
+#   签到端点 /api/sign-activity 404 —— 活动当前未开放
+#   恢复方式: 环境变量 INSTAX_TOKEN 注入 Bearer token；或活动开启时重新抓
+INSTAX_TOKEN = os.getenv("INSTAX_TOKEN", "").strip()
+
+
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 

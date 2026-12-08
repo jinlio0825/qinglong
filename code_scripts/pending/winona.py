@@ -153,7 +153,7 @@ ENABLE_DIRECT_FALLBACK = True
 REQUEST_TIMEOUT = 30
 
 GETOPENID_URL = "https://zhls.qq.com/wxlogin/getOpenId"
-LOGIN_URL = "https://api.qiumeiapp.com/zgxcx/10001/zgxcxUserFastLogin"
+LOGIN_URL = "https://api.qiumeiapp.com/zgxcx/10001/zgxcxUserLogin"
 BASE_URL = "https://api.qiumeiapp.com/zg-activity/zg-daily/"
 USER_INFO_URL = "https://api.qiumeiapp.com/zgxcx/10001/getZgUserInfo"
 
@@ -577,28 +577,43 @@ def extract_token(data: Any) -> str | None:
 
 
 def get_openid_unionid(server: str, code: str, proxies: Dict[str, str] | None) -> Tuple[str | None, str | None]:
-    """照 aux wrn.js 契约：GET zhls.qq.com/wxlogin/getOpenId 用 code 换明文 openId/unionId"""
+    """zgxcxAuth（2026-12-08 反编译 utils/util.js:100 确认）：
+    POST {qiumeiapp}/zgxcx/10001/zgxcxAuth  form: {jsCode: <wx.login code>}
+    → {data: {openid, unionid}}
+    """
     try:
-        print("🔐 [登录] 使用 code 换 openId/unionId")
+        print("🔐 [登录] 步骤1: zgxcxAuth (code → openid/unionid)")
         response = request_with_proxy(
-            "GET",
-            GETOPENID_URL,
-            headers={"User-Agent": USER_AGENT, "Accept": "*/*", "Referer": f"https://servicewechat.com/{APPID}/637/page-frame.html"},
-            params={"appid": APPID, "js_code": code},
+            "POST",
+            "https://api.qiumeiapp.com/zgxcx/10001/zgxcxAuth",
+            headers={
+                "Host": "api.qiumeiapp.com",
+                "Content-Type": "application/x-www-form-urlencoded",
+                "User-Agent": USER_AGENT,
+                "Referer": f"https://servicewechat.com/{APPID}/637/page-frame.html",
+            },
+            data=f"jsCode={quote(code)}",
             proxies=proxies,
             server=server,
         )
         data = response.json()
-        open_id = data.get("openId") or data.get("openid") or data.get("OpenId")
-        union_id = data.get("unionId") or data.get("unionid") or data.get("UnionId")
-        if open_id and union_id:
-            print(f"✅ [登录] openId/unionId 获取成功: {mask(str(open_id))}")
-            return str(open_id), str(union_id)
-        print(f"❌ [登录] getOpenId 换取失败: {json_preview(data)}")
+        d = data.get("data") or {}
+        open_id = d.get("openid") or d.get("openId")
+        union_id = d.get("unionid") or d.get("unionId")
+        if open_id:
+            print(f"✅ [登录] openid: {mask(str(open_id))}")
+            return str(open_id), str(union_id) if union_id else None
+        print(f"❌ [登录] zgxcxAuth 失败: {json_preview(data)}")
         return None, None
     except Exception as exc:
-        print(f"❌ [登录] getOpenId 请求异常: {exc}")
+        print(f"❌ [登录] zgxcxAuth 异常: {exc}")
         return None, None
+
+# [2026-12-08 结论] zgxcxAuth 已打通（code→openid），但 zgxcxUserLogin 必须手机号验证码
+# （getPhoneNumber 授权），YYB 无法提供 phoneCode。除非配抓包的 ZG_USER_TOKEN 长期 token。
+# 支持环境变量 WN_ZG_USER_TOKEN 直接注入已抓包的 token。
+
+WL_USER_TOKEN_ENV = os.getenv("WN_ZG_USER_TOKEN", "").strip()
 
 
 def login_by_code(server: str, code: str, proxies: Dict[str, str] | None) -> Tuple[str | None, Dict[str, Any] | None]:
