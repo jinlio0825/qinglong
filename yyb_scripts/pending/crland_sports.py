@@ -653,42 +653,35 @@ def extract_openid(token: str) -> str:
 
 
 def login_by_code(server: str, code: str, proxies: Dict[str, str] | None) -> Tuple[str | None, Dict[str, Any] | None]:
+    """visitor/check (2026-12-09 Sunny 抓包确认):
+    POST https://wlhmobile.crland.com.cn/member/client/wechat/visitor/check
+    body: {"code": <wx.login code>, "projectUuid": "5be2093b63b011f180e87a84af5db6ae"}
+    -> {"code": 200, "result": {"token": "..."}}
+    """
     try:
-        print("🔐 [登录] 使用 code 换 token（推断端点，逐个尝试）")
-        last_data: Dict[str, Any] | None = None
-        for login_url in LOGIN_URLS:
-            try:
-                response = request_with_proxy(
-                    "POST",
-                    login_url,
-                    headers=common_headers(),
-                    json={
-                        "code": code,
-                        "projectUuid": PROJECT_UUID,
-                        "appId": APPID,
-                    },
-                    proxies=proxies,
-                    server=server,
-                )
-                try:
-                    data = response.json()
-                except Exception:
-                    data = {"raw": response.text[:800]}
-                last_data = data
-            except Exception as exc:
-                print(f"⚠️ [登录] {login_url} 请求异常: {exc}")
-                continue
-
-            token = extract_token(data)
-            if token:
-                print(f"✅ [登录] token 获取成功: {mask(token)}")
-                return token, data
-            print(f"⚠️ [登录] {login_url} 未返回 token，尝试下一个")
-
-        print(f"❌ [登录] 全部候选端点未识别 token: {json_preview(last_data)}")
-        return None, last_data
+        print("登录: visitor/check")
+        response = request_with_proxy(
+            "POST",
+            "https://wlhmobile.crland.com.cn/member/client/wechat/visitor/check",
+            headers={
+                "Content-Type": "application/json",
+                "User-Agent": USER_AGENT,
+                "Referer": f"https://servicewechat.com/{APPID}/493/page-frame.html",
+            },
+            json={"code": code, "projectUuid": "5be2093b63b011f180e87a84af5db6ae"},
+            proxies=proxies,
+            server=server,
+        )
+        data = response.json()
+        result = data.get("result") or {}
+        token = result.get("token")
+        if token:
+            print(f"[OK] token: {mask(token)}")
+            return token, data
+        print(f"[FAIL] no token: {json_preview(data)}")
+        return None, data
     except Exception as exc:
-        print(f"❌ [登录] 请求异常: {exc}")
+        print(f"[ERR] request: {exc}")
         return None, None
 
 

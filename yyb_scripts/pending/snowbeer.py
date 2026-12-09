@@ -734,7 +734,7 @@ def add_sign(server: str, session_key: str, proxies: Dict[str, str] | None) -> T
 
 def get_user_info(server: str, session_key: str, proxies: Dict[str, str] | None) -> Tuple[bool, str, Any]:
     try:
-        resp = api_get(server, f"{BASE_URL}/wxapi/openUser/getOpenUserInfo", proxies, web_token=session_key)
+        resp = api_post(server, f"{BASE_URL}/wxapi/openUser/getOpenUserInfo", "{}", proxies, web_token=session_key)
         d = resp.get("data") or {}
         return resp.get("code") == 0, d.get("nickName") or "", resp
     except Exception as exc:
@@ -743,14 +743,27 @@ def get_user_info(server: str, session_key: str, proxies: Dict[str, str] | None)
 def validate_session(server: str, session_key: str, proxies: Dict[str, str] | None) -> bool:
     """webToken 有效性验证：调 getOpenUserInfo"""
     try:
-        resp = api_get(server, f"{BASE_URL}/wxapi/openUser/getOpenUserInfo", proxies, web_token=session_key)
+        resp = api_post(server, f"{BASE_URL}/wxapi/openUser/getOpenUserInfo", "{}", proxies, web_token=session_key)
         d = resp.get("data") or {}
         return bool(d.get("userId"))
     except Exception:
         return False
 
 def login_with_cache(server: str, proxies: Dict[str, str] | None) -> Tuple[str | None, Dict[str, Any] | None]:
-    """优先使用缓存 sessionKey（用户信息接口验证），失效自动 code 刷新"""
+    """优先注入 XUEHUA_WEBTOKEN → 缓存 → code 刷新"""
+    # 注入的 webToken 优先验证
+    injected = os.getenv("XUEHUA_WEBTOKEN", "").strip()
+    if injected:
+        print("🔐 [登录] 验证注入的 XUEHUA_WEBTOKEN")
+        try:
+            if validate_session(server, injected, proxies):
+                print("✅ [登录] 注入 webToken 有效")
+                set_cached_token(server, injected)
+                return injected, None
+            print("⚠️ [登录] 注入 webToken 已失效，走 code 流程")
+        except Exception as exc:
+            print(f"⚠️ [登录] 注入验证异常: {exc}")
+
     cache_key = get_cached_token(server)
     if cache_key:
         print("🔍 [缓存] 验证 sessionKey")
