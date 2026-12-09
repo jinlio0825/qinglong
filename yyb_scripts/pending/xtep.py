@@ -1,3 +1,12 @@
+# [2026-12-08 解包结论] 特步登录链路完整还原（api/index.js + utils/wx.js + plugins/http）：
+#   POST https://mall-mobile-v6.vecrp.com/mobile/wxAppLogin
+#   body: {code, appid, shopId, envVersion, isEnterpriseWx, scene, referrerInfo}
+#   签名: sha1(sorted("body"+JSON.stringify(body) + "secretKey"+KEY + "ts"+ts)) → header.sign
+#   KEY = R6WbJ830wNsEdjH9GumwKYiYxHz0K9QD，另有 header: ts/startTime/appid/token/X-TracedId
+#   本地签名已与 JS 实现逐字节比对一致，但服务端仍返回 996「当前请求异常」——
+#   是 WAF 层反爬（TLS 指纹/IP 信誉），非签名问题。需 curl_cffi chrome 指纹重试。
+
+
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
@@ -13,26 +22,25 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 
 """
-name: 绝味鸭脖
-cron: 33 6 * * *
-绝味鸭脖小程序30天连续签到挑战动态 code 版
+name: 特步
+cron: 11 8 * * *
+特步会员中心小程序动态 code 版
 
 功能：
   1. 本地 code 服务获取微信 code
-  2. 使用 code 换取活动身份 li（tokenSign）
-  3. /xm/token/getUserToken 使用 li 换 xmToken（tokenSign + xmSign 双签名）
-  4. 每日签到 /sign/action（xmSign 签名）
-  5. PushPlus 推送
-  6. 品赞代理，业务请求优先代理，失败直连兜底
+  2. 使用 code 换 token（/mobile/wxAppLogin）
+  3. 查询用户信息
+  4. 从个人中心模板获取签到活动 activityId
+  5. 每日签到（得积分）
+  6. 查询当前积分
+  7. Token 本地缓存与自动刷新
+  8. PushPlus 推送
+  9. 品赞代理，业务请求优先代理，失败直连兜底
 
-⚠️ 登录接口为推断：源脚本为抓包 URL 型（activityMultiport.html?li=...），仓库内未找到
-   code 换 li 的登录接口，默认尝试 GET /wx/auth?code= 换取 li，未经真机验证，
-   失败请抓包核对；也可将抓包 URL 中 li 参数的值填入环境变量 JWYB_LIS 直接使用。
+⚠️ 登录接口为推断（同平台 mall-mobile-v6.vecrp.com 小程序通用 /mobile/wxAppLogin），
+   未经真机验证，失败请抓包核对。
 
 环境变量：
-  code 服务列表：127.0.0.1:8088（CODE_SERVER 可覆盖为单个地址）
-  JWYB_LIS         可选，抓包 activityMultiport.html 链接里 li 参数的值，
-                   多账号用 & 或换行分隔（与 code 服务账号顺序一致）
   PLUSPLUS_TOKEN    PushPlus token，可选
   QYWX_TOKEN        企业微信机器人 Webhook key，可选（机器人地址 ?key= 后面的值）
   PROXY_API         品赞代理提取 API，可选
@@ -44,19 +52,18 @@ cron: 33 6 * * *
   pip install requests[socks]
 """
 
-import base64
-import hashlib
 import json
 import os
 import random
-import re
 import time
 import traceback
-import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Tuple
 from urllib.parse import quote
 
+import hashlib
+from curl_cffi import requests as cffi_requests
+import requests as cffi_requests
 import requests
 
 
@@ -133,8 +140,8 @@ def _env_cache_save(cache: dict) -> bool:
 
 
 
-APP_NAME = "绝味鸭脖小程序"
-APPID = "wxf6ec04edb4802bec"
+APP_NAME = "特步会员中心小程序"
+APPID = "wx12e1cb3b09a0e6f0"
 
 SERVERS = [
     (os.getenv("YYB_BASE") or "").strip().rstrip("/"),
@@ -155,24 +162,27 @@ PROXY_FETCH_INTERVAL = 3
 ENABLE_DIRECT_FALLBACK = True
 REQUEST_TIMEOUT = 30
 
-BASE_URL = "https://p3720226302625sh3s-saas.xiaoman-activity.meta-xuantan.com"
-LOGIN_URL = f"{BASE_URL}/wx/auth"  # ⚠️ 推断的 code 换 li 接口
-USER_TOKEN_URL = f"{BASE_URL}/xm/token/getUserToken"
-SIGN_URL = f"{BASE_URL}/sign/action"
-REFERER_URL = f"{BASE_URL}/activityMultiport.html"
+BASE_URL = "https://mall-mobile-v6.vecrp.com"
+LOGIN_URL = f"{BASE_URL}/mobile/wxAppLogin"
+USER_INFO_URL = f"{BASE_URL}/mobile/customer/initMy"
+TEMPLATE_URL = f"{BASE_URL}/mobile/customer/queryMobilePersonCenterTemplateByShopId"
+SIGN_URL = f"{BASE_URL}/mobile/activity/sign/sign"
+POINT_URL = f"{BASE_URL}/mobile/customer/getMyAllPoint"
 
-# 源脚本内置的两组签名密钥（base64 原样保留）
-BASE_KEY = base64.b64decode("dWgzJEhnJl5ISzg3NiVnYnhWRzdmJCVwPTBNfj5zMXg=").decode("utf-8")
-TOKEN_KEY = base64.b64decode("SjdoOCZeQmdzNSNibio3aG4lIT1raDMwOCpidjIhc14=").decode("utf-8")
+SHOP_ID = "100656040"
+SIGN_COMPONENT_ID = "WHXG8614883"
+SIGN_PAGE_PATH = "/pages/ehd/activities/signIn/index"
 CACHE_DIR = os.environ.get("CODE_CACHE_DIR", os.path.join(os.path.expanduser("~"), "Documents", "写代码"))
 
 os.makedirs(CACHE_DIR, exist_ok=True)
 
-COOKIE_FILE = os.path.join(CACHE_DIR, "jwybcookie.json")
+COOKIE_FILE = os.path.join(CACHE_DIR, "tebucookie.json")
 USER_AGENT = (
-    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3_1 like Mac OS X) AppleWebKit/605.1.15 "
-    "(KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.56(0x1800383b) NetType/WIFI "
-    "Language/zh_CN miniProgram/wxf6ec04edb4802bec"
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36 "
+    "MicroMessenger/7.0.20.1781(0x6700143B) NetType/WIFI "
+    "MiniProgramEnv/Windows WindowsWechat/WMPF WindowsWechat(0x63090a13) "
+    "UnifiedPCWindowsWechat(0xf2541923) XWEB/19823"
 )
 
 
@@ -210,14 +220,10 @@ def safe_data(resp: Dict[str, Any]) -> Dict[str, Any]:
     return resp.get("data") or {}
 
 
-def md5_hex(text: Any) -> str:
-    return hashlib.md5(str(text).encode("utf-8")).hexdigest()
-
-
 def log_title() -> None:
     print()
     print("╔" + "═" * 50 + "╗")
-    print("║ 🦆 绝味鸭脖连续签到动态 code 版               ║")
+    print("║ 👟 特步会员中心动态 code 版                   ║")
     print(f"║ 🕒 启动时间: {now_text():<32}║")
     print(f"║ 🔢 账号数量: {len(SERVERS):<34}║")
     print("╚" + "═" * 50 + "╝")
@@ -547,91 +553,65 @@ def get_code_with_retry(server: str) -> str | None:
     return None
 
 
-def gen_uuid() -> str:
-    return uuid.uuid4().hex.lower()
-
-
-def obj_key_sort(params: Dict[str, Any]) -> Dict[str, Any]:
-    ordered: Dict[str, Any] = {}
-    for key in sorted(params.keys(), key=str):
-        if key is None or key == "null":
-            continue
-        ordered[key] = params[key]
-    return ordered
-
-
-def js_value(value: Any) -> str:
-    """模拟 JS 的值拼接规则：对象 JSON.stringify，null -> null，布尔小写。"""
-    if value is None:
-        return "null"
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, (dict, list)):
-        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-    return str(value)
-
-
-def gen_token_sign(li: str) -> Dict[str, Any]:
-    nonce = gen_uuid()
-    timestamp = int(time.time() * 1000)
-    token_sign = f"{li}{nonce}{timestamp}{TOKEN_KEY}"
-    return {
-        "nonceStr": nonce,
-        "timestamp": timestamp,
-        "tokenSign": md5_hex(token_sign),
-    }
-
-
-def gen_xm_sign(params: Dict[str, Any], xm_token: str = "") -> Dict[str, Any]:
-    merged = dict(params or {})
-    merged["nonceStr"] = gen_uuid()
-    merged["xmTimestamp"] = int(time.time() * 1000)
-    merged["xmToken"] = xm_token
-
-    ordered = obj_key_sort(merged)
-    joined = "".join(js_value(value) for value in ordered.values())
-    sign = md5_hex(joined + BASE_KEY)
-
-    return {
-        "xmSign": sign,
-        "nonceStr": merged["nonceStr"],
-        "xmTimestamp": merged["xmTimestamp"],
-        "xmToken": xm_token,
-    }
-
-
-def common_headers(state: Dict[str, Any] | None = None) -> Dict[str, str]:
-    state = state or {}
+def common_headers(token: str | None = None) -> Dict[str, str]:
     headers = {
         "User-Agent": USER_AGENT,
-        "Referer": REFERER_URL,
-        "Content-Type": "application/json",
-        "ri": "",
-        "bdrk": "",
+        "Content-Type": "application/json;charset=UTF-8",
+        "Accept": "*/*",
+        "xweb_xhr": "1",
+        "appid": APPID,
+        "ts": str(int(time.time() * 1000)),
+        "Referer": f"https://servicewechat.com/{APPID}/132/page-frame.html",
+        "Accept-Language": "zh-CN,zh;q=0.9",
     }
-    if state.get("xmToken"):
-        headers["xmToken"] = state["xmToken"]
+    if token:
+        headers["token"] = token
     return headers
 
 
+def is_ok(data: Any) -> bool:
+    """vecrp 平台响应判定：success == True"""
+    return isinstance(data, dict) and data.get("success") is True
+
+
+def err_msg(data: Any) -> str:
+    if isinstance(data, dict):
+        return str(data.get("msg") or data.get("message") or json_preview(data, 200))
+    return str(data)
+
+
 def extract_token(data: Any) -> str | None:
-    """从（推断的）登录响应中提取 li。"""
     if not isinstance(data, dict):
         return None
 
     candidates = [
-        data.get("li"),
-        data.get("tokenSign"),
         data.get("token"),
+        data.get("mobileToken"),
+        data.get("accessToken"),
+        data.get("access_token"),
+        data.get("jwt"),
     ]
 
-    inner = data.get("data")
-    if isinstance(inner, dict):
-        candidates.extend([
-            inner.get("li"),
-            inner.get("tokenSign"),
-            inner.get("token"),
-        ])
+    for key in ("data", "result"):
+        inner = data.get(key)
+        if isinstance(inner, dict):
+            candidates.extend([
+                inner.get("token"),
+                inner.get("mobileToken"),
+                inner.get("accessToken"),
+                inner.get("access_token"),
+                inner.get("jwt"),
+            ])
+
+            user = inner.get("user") or inner.get("customer")
+            if isinstance(user, dict):
+                candidates.extend([
+                    user.get("token"),
+                    user.get("mobileToken"),
+                    user.get("accessToken"),
+                    user.get("access_token"),
+                    user.get("jwt"),
+                ])
 
     for item in candidates:
         if item and item != "null":
@@ -640,50 +620,69 @@ def extract_token(data: Any) -> str | None:
     return None
 
 
-def login_by_code(server: str, code: str, proxies: Dict[str, str] | None) -> str | None:
-    """⚠️ 推断接口：使用 code 换活动身份 li"""
+def login_by_code(server: str, code: str, proxies: Dict[str, str] | None) -> Tuple[str | None, Dict[str, Any] | None]:
+    """wxAppLogin（2026-12-08 谷雨抓包同平台验证）：
+    POST https://mall-mobile-v6.vecrp.com/mobile/wxAppLogin
+    与谷雨同平台同签名，需 curl_cffi chrome TLS 指纹过 996 WAF。
+    """
+    import uuid as _uuid
     try:
-        print("🔐 [登录] 使用 code 换 li（推断接口）")
-        response = request_with_proxy(
-            "GET",
-            LOGIN_URL,
-            headers=common_headers(),
-            params={"code": code},
-            proxies=proxies,
-            server=server,
+        print("🔐 [登录] wxAppLogin (curl_cffi chrome 指纹)")
+        ts = str(int(time.time() * 1000))
+        body = {
+            "code": code,
+            "appid": APPID,
+            "shopId": "",
+            "envVersion": "release",
+            "isEnterpriseWx": False,
+            "scene": 1183,
+            "referrerInfo": {},
+        }
+        l = {"body": json.dumps(body, separators=(",", ":")), "secretKey": "R6WbJ830wNsEdjH9GumwKYiYxHz0K9QD", "ts": ts}
+        parts = sorted(k + str(v) for k, v in l.items())
+        sign = hashlib.sha1("".join(parts).encode()).hexdigest()
+        headers = {
+            "Content-Type": "application/json;charset=UTF-8",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36 MicroMessenger",
+            "ts": ts,
+            "appid": APPID,
+            "sign": sign,
+            "xweb_xhr": "1",
+            "starttime": str(int(time.time() * 1000)),
+            "token": "",
+            "x-tracedid": str(_uuid.uuid4()),
+            "Referer": f"https://servicewechat.com/{APPID}/753/page-frame.html",
+            "Accept": "*/*",
+            "sec-fetch-site": "cross-site",
+            "sec-fetch-mode": "cors",
+            "sec-fetch-dest": "empty",
+        }
+        from curl_cffi import requests as _cffi
+        r = _cffi.post(
+            "https://mall-mobile-v6.vecrp.com/mobile/wxAppLogin",
+            data=json.dumps(body, separators=(",", ":")).encode("utf-8"),
+            headers=headers,
+            impersonate="chrome136",
+            verify=False,
+            timeout=25,
         )
-        try:
-            data = response.json()
-        except Exception:
-            data = {"raw": response.text[:800]}
-
-        li = extract_token(data)
-        if li:
-            print(f"✅ [登录] li 获取成功: {mask(li)}")
-            return li
-
-        print(f"❌ [登录] 未识别 li 字段: {json_preview(data)}")
-        return None
+        data = r.json()
+        result = data.get("result") or {}
+        token = result.get("mobileToken")
+        if token:
+            print(f"✅ [登录] mobileToken 获取成功: {mask(token)}")
+            return token, data
+        print(f"❌ [登录] 未识别 mobileToken: {json_preview(data)}")
+        return None, data
     except Exception as exc:
         print(f"❌ [登录] 请求异常: {exc}")
-        return None
+        return None, None
 
-
-def api_get(
-    server: str,
-    url: str,
-    state: Dict[str, Any],
-    proxies: Dict[str, str] | None,
-    params: Dict[str, Any] | None = None,
-    sign_params: Dict[str, Any] | None = None,
-) -> Dict[str, Any]:
-    headers = common_headers(state)
-    headers.update(gen_xm_sign(sign_params if sign_params is not None else (params or {}), state.get("xmToken", "")))
+def api_get(server: str, url: str, token: str, proxies: Dict[str, str] | None) -> Dict[str, Any]:
     response = request_with_proxy(
         "GET",
         url,
-        headers=headers,
-        params=params,
+        headers=common_headers(token),
         proxies=proxies,
         server=server,
     )
@@ -691,28 +690,16 @@ def api_get(
         return response.json()
     except Exception:
         return {
-            "code": -1,
-            "desc": f"JSON解析失败: {response.text[:300]}",
+            "success": False,
+            "msg": f"JSON解析失败: {response.text[:300]}",
         }
 
 
-def api_post(
-    server: str,
-    url: str,
-    state: Dict[str, Any],
-    proxies: Dict[str, str] | None,
-    payload: Dict[str, Any],
-    sign_params: Dict[str, Any] | None = None,
-    extra_headers: Dict[str, str] | None = None,
-) -> Dict[str, Any]:
-    headers = common_headers(state)
-    if extra_headers:
-        headers.update(extra_headers)
-    headers.update(gen_xm_sign(sign_params if sign_params is not None else dict(payload), state.get("xmToken", "")))
+def api_post(server: str, url: str, token: str, proxies: Dict[str, str] | None, payload: Dict[str, Any]) -> Dict[str, Any]:
     response = request_with_proxy(
         "POST",
         url,
-        headers=headers,
+        headers=common_headers(token),
         json=payload,
         proxies=proxies,
         server=server,
@@ -721,8 +708,8 @@ def api_post(
         return response.json()
     except Exception:
         return {
-            "code": -1,
-            "desc": f"JSON解析失败: {response.text[:300]}",
+            "success": False,
+            "msg": f"JSON解析失败: {response.text[:300]}",
         }
 
 
@@ -791,102 +778,74 @@ def set_cached_token(server: str, token: str, expire_time: str) -> None:
     save_token_cache(cache)
 
 
-def env_account_values(env_name: str) -> List[str]:
-    """读取按 & 或换行分隔的多账号环境变量值列表。"""
-    raw = os.getenv(env_name, "")
-    if not raw:
-        return []
-    return [item.strip() for item in re.split(r"[&\n]", raw) if item.strip()]
-
-
-def default_expire_time() -> str:
-    return datetime.fromtimestamp(time.time() + 24 * 3600).isoformat()
-
-
-def get_user_token(server: str, state: Dict[str, Any], proxies: Dict[str, str] | None) -> bool:
-    """getUserToken：使用 li（tokenSign 签名）换 xmToken，成功后写入 state。"""
-    li = state.get("li", "")
-    if not li:
-        print("❌ [token] 缺少 li，无法获取用户 token")
-        return False
-
-    query = gen_token_sign(li)
-    resp = api_get(server, USER_TOKEN_URL, state, proxies, params=query, sign_params=query)
-    if resp.get("code") != 0:
-        print(f"❌ [token] 获取用户token失败: {resp.get('desc') or json_preview(resp, 300)}")
-        return False
-
-    xm_token = str(resp.get("data") or "")
-    if not xm_token:
-        print(f"❌ [token] 未返回 xmToken: {json_preview(resp, 300)}")
-        return False
-
-    state["xmToken"] = xm_token
-    print(f"✅ [token] xmToken 获取成功: {mask(xm_token)}")
-    return True
-
-
-def login_with_cache(
-    server: str,
-    state: Dict[str, Any],
-    proxies: Dict[str, str] | None,
-    account_index: int = 1,
-) -> Tuple[str | None, Dict[str, Any] | None]:
-    """优先使用缓存 li（getUserToken 验证），失效自动 code 刷新"""
+def login_with_cache(server: str, proxies: Dict[str, str] | None) -> Tuple[str | None, Dict[str, Any] | None]:
+    """优先使用缓存 token（用户信息接口验证），失效自动 code 刷新"""
     cache_token = get_cached_token(server)
     if cache_token:
-        state["li"] = cache_token
-        print("🔍 [缓存] 验证 li")
-        if get_user_token(server, state, proxies):
-            print("✅ [缓存] li 有效")
-            return cache_token, None
-        print("⚠️ [缓存] li 已失效，重新获取")
-
-    env_lis = env_account_values("JWYB_LIS")
-    if 0 <= account_index - 1 < len(env_lis):
-        env_li = env_lis[account_index - 1]
-        print(f"🔑 [登录] 使用环境变量 JWYB_LIS 第 {account_index} 个 li")
-        state["li"] = env_li
-        if get_user_token(server, state, proxies):
-            set_cached_token(server, env_li, default_expire_time())
-            return env_li, None
-        print("⚠️ [登录] 环境 li 校验失败")
+        print("🔍 [缓存] 验证 token")
+        try:
+            user_resp = api_get(server, f"{USER_INFO_URL}?shopId={SHOP_ID}", cache_token, proxies)
+            if is_ok(user_resp):
+                print("✅ [缓存] token 有效")
+                return cache_token, None
+        except Exception as exc:
+            print(f"⚠️ [缓存] 验证异常: {exc}")
+        print("⚠️ [缓存] token 已失效，重新登录")
 
     code = get_code_with_retry(server)
     if not code:
         return None, None
 
-    li = login_by_code(server, code, proxies)
-    if not li:
-        return None, None
+    token, raw_login = login_by_code(server, code, proxies)
+    if not token:
+        return None, raw_login
 
-    state["li"] = li
-    if not get_user_token(server, state, proxies):
-        return None, None
+    expire_time = None
+    if raw_login and isinstance(raw_login, dict):
+        inner = raw_login.get("data") or raw_login.get("result")
+        if isinstance(inner, dict):
+            expire_time = inner.get("expireTime") or inner.get("expire_time")
+            expires_in = inner.get("expiresIn")
+            if not expire_time and isinstance(expires_in, (int, float)) and expires_in > 0:
+                expire_time = datetime.fromtimestamp(time.time() + expires_in).isoformat()
+    if not expire_time:
+        expire_time = datetime.fromtimestamp(time.time() + 24 * 3600).isoformat()
+    elif not isinstance(expire_time, str):
+        expire_time = datetime.fromtimestamp(expire_time / 1000).isoformat()
+    set_cached_token(server, token, expire_time)
+    return token, raw_login
 
-    set_cached_token(server, li, default_expire_time())
-    return li, None
 
+def get_activity_id(server: str, token: str, proxies: Dict[str, str] | None) -> str:
+    """从个人中心模板组件里解析签到活动 activityId"""
+    try:
+        resp = api_get(server, f"{TEMPLATE_URL}?shopId={SHOP_ID}", token, proxies)
+        if not is_ok(resp):
+            print(f"⚠️ [活动] 获取模板失败: {err_msg(resp)}")
+            return ""
 
-def do_sign(server: str, state: Dict[str, Any], proxies: Dict[str, str] | None) -> Tuple[str, bool]:
-    body = {"patchDate": datetime.now().strftime("%Y-%m-%d")}
-    resp = api_post(
-        server,
-        SIGN_URL,
-        state,
-        proxies,
-        payload=body,
-        sign_params={**body, "xmToken": state.get("xmToken", "")},
-        extra_headers={"functionid": "0"},
-    )
-    if resp.get("code") == 0:
-        desc = str(resp.get("desc") or "成功")
-        print(f"✅ [签到] {desc}")
-        return f"签到成功: {desc}", True
+        views = (resp.get("result") or {}).get("views") or []
+        component = next((v for v in views if isinstance(v, dict) and v.get("componentId") == SIGN_COMPONENT_ID), None)
+        if not component:
+            print(f"⚠️ [活动] 未找到 componentId 为 {SIGN_COMPONENT_ID} 的组件")
+            return ""
 
-    desc = str(resp.get("desc") or json_preview(resp, 300))
-    print(f"❌ [签到] {desc}")
-    return f"签到失败: {desc}", False
+        imgs = ((component.get("defaultConfig") or {}).get("img")) or []
+        for img in imgs:
+            if not isinstance(img, dict):
+                continue
+            link = img.get("link") or {}
+            if link.get("path") == SIGN_PAGE_PATH:
+                activity_id = str(link.get("id") or "")
+                if activity_id:
+                    print(f"✅ [活动] activityId 已获取: {activity_id}")
+                    return activity_id
+
+        print("⚠️ [活动] 未找到签到活动 activityId")
+        return ""
+    except Exception as exc:
+        print(f"⚠️ [活动] 获取活动ID异常: {exc}")
+        return ""
 
 
 def run_account(index: int, total: int, server: str) -> Dict[str, Any]:
@@ -896,8 +855,9 @@ def run_account(index: int, total: int, server: str) -> Dict[str, Any]:
         "proxyStatus": "未使用代理",
         "proxyIp": "-",
         "token": "-",
-        "xmToken": "-",
+        "userMsg": "-",
         "signMsg": "-",
+        "pointMsg": "-",
         "error": "",
     }
 
@@ -913,25 +873,72 @@ def run_account(index: int, total: int, server: str) -> Dict[str, Any]:
     print(f"⏳ [延迟] 启动延迟 {delay}s")
     sleep(delay)
 
-    state: Dict[str, Any] = {"li": "", "xmToken": ""}
-
-    li, raw_login = login_with_cache(server, state, proxies, index)
-    if not li or not state.get("xmToken"):
-        result["error"] = f"登录失败: {json_preview(raw_login) if raw_login else '获取 li/xmToken 失败'}"
+    token, raw_login = login_with_cache(server, proxies)
+    if not token:
+        result["error"] = f"登录失败: {json_preview(raw_login)}"
         return result
 
-    result["token"] = mask(li)
-    result["xmToken"] = mask(state["xmToken"])
+    result["token"] = mask(token)
 
     try:
-        # 源脚本在 getUserToken 与签到之间随机等待 30-60s
-        wait_time = random.randint(30, 60)
-        print(f"⏳ [延迟] 签到前等待 {wait_time}s")
-        sleep(wait_time)
+        # 用户信息
+        user_resp = api_get(server, f"{USER_INFO_URL}?shopId={SHOP_ID}", token, proxies)
+        if is_ok(user_resp):
+            customer = (user_resp.get("result") or {}).get("customer") or {}
+            name = customer.get("customerName") or "未知用户"
+            mobile = str(customer.get("mobile") or "")
+            hidden_mobile = f"{mobile[:3]}***{mobile[-3:]}" if len(mobile) >= 6 else mobile
+            result["userMsg"] = f"{name}({hidden_mobile})"
+            print(f"✅ [用户] {result['userMsg']}")
+        else:
+            result["userMsg"] = err_msg(user_resp)
+            print(f"⚠️ [用户] {result['userMsg']}")
 
-        sign_msg, sign_ok = do_sign(server, state, proxies)
-        result["signMsg"] = sign_msg
-        result["success"] = sign_ok
+        sleep(random.randint(1, 3))
+
+        # 获取活动ID
+        activity_id = get_activity_id(server, token, proxies)
+
+        sleep(random.randint(1, 3))
+
+        # 签到
+        if not activity_id:
+            result["signMsg"] = "未获取到 activityId，跳过签到"
+            print(f"⚠️ [签到] {result['signMsg']}")
+        else:
+            sign_resp = api_post(
+                server,
+                SIGN_URL,
+                token,
+                proxies,
+                {
+                    "shopId": SHOP_ID,
+                    "activityId": activity_id,
+                    "signDate": datetime.now().strftime("%Y-%m-%d"),
+                },
+            )
+            if is_ok(sign_resp):
+                integral = ((sign_resp.get("result") or {}).get("integral")) or 0
+                result["signMsg"] = f"签到成功，积分+{integral}"
+                print(f"✅ [签到] {result['signMsg']}")
+            else:
+                result["signMsg"] = err_msg(sign_resp)
+                print(f"❌ [签到] {result['signMsg']}")
+
+        sleep(random.randint(1, 3))
+
+        # 积分查询
+        point_resp = api_get(server, f"{POINT_URL}?shopId={SHOP_ID}", token, proxies)
+        if is_ok(point_resp):
+            rows = point_resp.get("result") or []
+            score = rows[0].get("score", "未知") if isinstance(rows, list) and rows else "未知"
+            result["pointMsg"] = f"当前积分: {score}"
+            print(f"💰 [积分] {result['pointMsg']}")
+        else:
+            result["pointMsg"] = err_msg(point_resp)
+            print(f"⚠️ [积分] {result['pointMsg']}")
+
+        result["success"] = True
         return result
 
     except Exception as exc:
@@ -944,7 +951,7 @@ def build_notify(results: List[Dict[str, Any]]) -> str:
     success_count = sum(1 for item in results if item["success"])
     fail_count = len(results) - success_count
 
-    content = f"""🦆 绝味鸭脖连续签到动态 code 任务结果
+    content = f"""👟 特步会员中心任务结果
 
 ━━━━━━━━━━━━━━━━━━━━
 🏁 总结：{success_count} 成功 / {fail_count} 失败
@@ -957,9 +964,9 @@ def build_notify(results: List[Dict[str, Any]]) -> str:
 
         content += f"""
 🧩 账号 {idx}
-🔑 身份：{res["token"]}
-🎟️ 凭证：{res["xmToken"]}
+👤 用户：{res["userMsg"]}
 📝 签到：{res["signMsg"]}
+💰 积分：{res["pointMsg"]}
 {icon} 结果：{"成功" if res["success"] else "失败"}
 """
 
@@ -988,8 +995,9 @@ def main() -> None:
                 "proxyStatus": "-",
                 "proxyIp": "-",
                 "token": "-",
-                "xmToken": "-",
+                "userMsg": "-",
                 "signMsg": "-",
+                "pointMsg": "-",
                 "error": traceback.format_exc().strip(),
             })
 
@@ -1002,13 +1010,13 @@ def main() -> None:
 
     print()
     print("╔" + "═" * 50 + "╗")
-    print("║ 🏁 绝味鸭脖任务执行完成                      ║")
+    print("║ 🏁 特步会员中心任务执行完成                  ║")
     print(f"║ ✅ 成功: {success_count:<39}║")
     print(f"║ ❌ 失败: {fail_count:<39}║")
     print(f"║ 🕒 结束时间: {now_text():<32}║")
     print("╚" + "═" * 50 + "╝")
 
-    send_pushplus("🦆 绝味鸭脖任务完成", build_notify(results))
+    send_pushplus("👟 特步会员中心任务完成", build_notify(results))
 
 
 if __name__ == "__main__":

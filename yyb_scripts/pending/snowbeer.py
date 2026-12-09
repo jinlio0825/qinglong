@@ -13,39 +13,41 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 
 """
-name: 华润通文体未来荟
-cron: 46 7 * * *
-华润通文体未来荟小程序签到动态 code 版
+name: 雪花
+cron: 40 7 * * *
+雪花勇闯天涯superX小程序动态 code 版
 
 功能：
   1. 本地 code 服务获取微信 code
-  2. 使用 code 换 JWT token（登录接口为推断，多个候选端点逐个尝试）
-  3. 查询签到记录，今日未签则自动签到
-  4. 从 JWT 载荷解析 openid，查询会员积分
-  5. PushPlus / 企业微信推送
+  2. /Api/wxapp/login 使用 code 换 sessionKey（照源脚本：sessionKey 拼在 URL 上）
+  3. 每日签到（/Api/sign/addSign）
+  4. 查询积分（/Api/b1/GetUserInfo → data.score）
+  5. PushPlus 推送
   6. 品赞代理，业务请求优先代理，失败直连兜底
+
+⚠️ 登录接口为推断，未经真机验证，失败请抓包核对
+
+说明：源脚本为抓包 sessionKey 型（xuehuahd 填 sessionKey，支持 & 拼接的
+      query 串自动取 data 字段），没有登录调用。这里按最佳推断实现：
+      本地 code 取 code 后调 /Api/wxapp/login 换 sessionKey，缓存后按
+      源脚本流程签到与查积分。
 
 环境变量：
   PLUSPLUS_TOKEN    PushPlus token，可选
   QYWX_TOKEN        企业微信机器人 Webhook key，可选（机器人地址 ?key= 后面的值）
   PROXY_API         品赞代理提取 API，可选
   PROXY_TYPE        http / socks5，默认 http
+  CODE_SERVER       本地 code 服务地址，默认 127.0.0.1:8088
 
 依赖：
   pip install requests
   socks5 代理需：
   pip install requests[socks]
-
-⚠️ 源脚本为抓包 JWT 型（Authorization: Wechat <token>，无登录调用），登录接口为推断
-   （POST /marketing/client/wx/login 等候选端点，body 带 code + projectUuid），
-   未经真机验证，失败请抓包核对真实登录接口。
 """
 
-import base64
 import json
 import os
 import random
-import ssl
 import time
 import traceback
 from datetime import datetime
@@ -126,28 +128,10 @@ def _env_cache_save(cache: dict) -> bool:
     except Exception:
         return False
 
-from requests.adapters import HTTPAdapter
 
 
-class _LegacyTlsAdapter(HTTPAdapter):
-    """仅为目标服务启用旧式 TLS 服务端连接兼容（源脚本原样移植）。"""
-
-    def init_poolmanager(self, *args, **kwargs):
-        """创建保留证书校验、允许旧式重协商的连接池。
-
-        ssl.OP_LEGACY_SERVER_CONNECT 在 Python 3.10+ 被移除（青龙容器是 3.11），
-        直接引用会 AttributeError 让整个模块起不来。该选项的数值是 OpenSSL 的
-        0x4，用 getattr 做兼容：新版本没有属性时退回数值。
-        """
-        ssl_context = ssl.create_default_context()
-        legacy = getattr(ssl, "OP_LEGACY_SERVER_CONNECT", 0x4)
-        ssl_context.options |= legacy
-        kwargs["ssl_context"] = ssl_context
-        return super().init_poolmanager(*args, **kwargs)
-
-
-APP_NAME = "文体未来荟小程序"
-APPID = "wx020209beec4251e0"
+APP_NAME = "雪花勇闯天涯superX小程序"
+APPID = "wx13c6d1dffe3b32ec"
 
 SERVERS = [
     (os.getenv("YYB_BASE") or "").strip().rstrip("/"),
@@ -166,33 +150,21 @@ PROXY_RETRY_TIMES = 3
 PROXY_VALIDATE_URL = "http://httpbin.org/ip"
 PROXY_FETCH_INTERVAL = 3
 ENABLE_DIRECT_FALLBACK = True
-REQUEST_TIMEOUT = (3, 10)  # 源脚本连接/读取超时
+REQUEST_TIMEOUT = 30
 
-BASE_URL = "https://wlhmobile.crland.com.cn"
-PROJECT_UUID = "3a59e62a07f811f1bec0aeefcf2e061a"
-AUTH_SCHEME = "Wechat "
-
-SIGN_RECORD_URL = f"{BASE_URL}/marketing/client/task/sign-in/record"
-SIGN_IN_URL = f"{BASE_URL}/marketing/client/task/daily/sign-in"
-MEMBER_DETAIL_URL = f"{BASE_URL}/member/client/detail"
-# 登录接口为推断：按源服务常见路径构造候选端点，逐个尝试，谁返回 token 用谁
-LOGIN_URLS = [
-    f"{BASE_URL}/marketing/client/wx/login",
-    f"{BASE_URL}/member/client/wx/login",
-    f"{BASE_URL}/marketing/client/auth/login",
-]
+BASE_URL = "https://beertown.crb.cn"
+LOGIN_URL = f"{BASE_URL}/wxapi/openUser/jsLogin"
+SIGN_URL = f"{BASE_URL}/wxapi/user-sign/sign"
+USER_INFO_URL = f"{BASE_URL}/wxapi/userPointLog/getPointLogListPage?page=1&size=20"
 CACHE_DIR = os.environ.get("CODE_CACHE_DIR", os.path.join(os.path.expanduser("~"), "Documents", "写代码"))
 
 os.makedirs(CACHE_DIR, exist_ok=True)
 
-COOKIE_FILE = os.path.join(CACHE_DIR, "wtwlhcookie.json")
+COOKIE_FILE = os.path.join(CACHE_DIR, "xuehuacookie.json")
 USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 "
-    "Safari/537.36 MicroMessenger/7.0.20.1781(0x6700143B) "
-    "NetType/WIFI MiniProgramEnv/Mac MacWechat/WMPF "
-    "MacWechat/3.8.7(0x13080712) UnifiedPCMacWechat(0xf264171e) "
-    "XWEB/18788"
+    "Mozilla/5.0 (Windows NT 6.1; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/81.0.4044.138 Safari/537.36 MicroMessenger/7.0.4.501 NetType/WIFI "
+    "MiniProgramEnv/Windows WindowsWechat/WMPF"
 )
 
 
@@ -233,7 +205,7 @@ def safe_data(resp: Dict[str, Any]) -> Dict[str, Any]:
 def log_title() -> None:
     print()
     print("╔" + "═" * 50 + "╗")
-    print("║ 🏟️ 文体未来荟签到动态 code 版                 ║")
+    print("║ 🍺 雪花勇闯天涯动态 code 版                  ║")
     print(f"║ 🕒 启动时间: {now_text():<32}║")
     print(f"║ 🔢 账号数量: {len(SERVERS):<34}║")
     print("╚" + "═" * 50 + "╝")
@@ -250,8 +222,6 @@ def log_account_header(index: int, total: int, server: str) -> None:
 def direct_session() -> requests.Session:
     session = requests.Session()
     session.trust_env = False
-    # 目标服务器需旧式 TLS 重协商兼容（源脚本 _LegacyTlsAdapter），品赞代理逻辑不变
-    session.mount(f"https://{BASE_URL.split('//')[-1]}", _LegacyTlsAdapter())
     return session
 
 
@@ -565,60 +535,43 @@ def get_code_with_retry(server: str) -> str | None:
     return None
 
 
-def normalize_token(token: str) -> str:
-    """将裸 JWT 或完整 Wechat Authorization 值统一为裸 JWT。"""
-    normalized = (token or "").strip()
-    if normalized.lower().startswith(AUTH_SCHEME.lower()):
-        return normalized[len(AUTH_SCHEME):].strip()
-    return normalized
-
-
-def common_headers(token: str | None = None) -> Dict[str, str]:
+def common_headers() -> Dict[str, str]:
     headers = {
         "User-Agent": USER_AGENT,
-        "Accept": "*/*",
-        "Content-Type": "application/json",
-        "appId": APPID,
-        "projectUuid": PROJECT_UUID,
+        "Content-Type": "text/plain",
         "xweb_xhr": "1",
+        "Accept": "*/*",
         "Sec-Fetch-Site": "cross-site",
         "Sec-Fetch-Mode": "cors",
         "Sec-Fetch-Dest": "empty",
-        "Referer": f"https://servicewechat.com/{APPID}/64/page-frame.html",
-        "Accept-Language": "zh-CN,zh;q=0.9",
+        "Referer": f"https://servicewechat.com/{APPID}/183/page-frame.html",
+        "Accept-Language": "en-us,en",
     }
-    if token:
-        headers["Authorization"] = f"{AUTH_SCHEME}{normalize_token(token)}"
     return headers
 
 
-def extract_token(data: Any) -> str | None:
+def extract_session_key(data: Any) -> str | None:
+    """从登录响应中提取 sessionKey（兼容多种响应结构）"""
     if not isinstance(data, dict):
         return None
 
-    candidates = [
-        data.get("token"),
-        data.get("accessToken"),
-        data.get("access_token"),
-        data.get("jwt"),
+    candidates: List[Any] = [
+        data.get("sessionKey"),
+        data.get("session_key"),
     ]
 
     inner = data.get("data")
     if isinstance(inner, dict):
         candidates.extend([
-            inner.get("token"),
-            inner.get("accessToken"),
-            inner.get("access_token"),
-            inner.get("jwt"),
+            inner.get("sessionKey"),
+            inner.get("session_key"),
         ])
 
         user = inner.get("user")
         if isinstance(user, dict):
             candidates.extend([
-                user.get("token"),
-                user.get("accessToken"),
-                user.get("access_token"),
-                user.get("jwt"),
+                user.get("sessionKey"),
+                user.get("session_key"),
             ])
 
     for item in candidates:
@@ -628,84 +581,45 @@ def extract_token(data: Any) -> str | None:
     return None
 
 
-def extract_openid(token: str) -> str:
-    """从 JWT 载荷读取 openid，不记录 Token 原文。"""
-    token_parts = normalize_token(token).split(".")
-    if len(token_parts) != 3:
-        return ""
-
-    encoded_payload = token_parts[1]
-    encoded_payload += "=" * (-len(encoded_payload) % 4)
-    try:
-        payload_bytes = base64.urlsafe_b64decode(encoded_payload)
-        payload = json.loads(payload_bytes.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError):
-        return ""
-
-    openid = payload.get("openid") if isinstance(payload, dict) else None
-    if isinstance(openid, str) and openid.strip():
-        return openid.strip()
-    return ""
-
-
 def login_by_code(server: str, code: str, proxies: Dict[str, str] | None) -> Tuple[str | None, Dict[str, Any] | None]:
+    """jsLogin（2026-12-08 反编译 wx5127 + 抓包确认）：
+    POST https://beertown.crb.cn/wxapi/openUser/jsLogin {jsCode, isLogin:true}
+    → {data: {webToken: "1:{openId}:{hash}", openId, unionId, userId}}
+    后续请求 header: webToken: <webToken>
+    """
     try:
-        print("🔐 [登录] 使用 code 换 token（推断端点，逐个尝试）")
-        last_data: Dict[str, Any] | None = None
-        for login_url in LOGIN_URLS:
-            try:
-                response = request_with_proxy(
-                    "POST",
-                    login_url,
-                    headers=common_headers(),
-                    json={
-                        "code": code,
-                        "projectUuid": PROJECT_UUID,
-                        "appId": APPID,
-                    },
-                    proxies=proxies,
-                    server=server,
-                )
-                try:
-                    data = response.json()
-                except Exception:
-                    data = {"raw": response.text[:800]}
-                last_data = data
-            except Exception as exc:
-                print(f"⚠️ [登录] {login_url} 请求异常: {exc}")
-                continue
-
-            token = extract_token(data)
-            if token:
-                print(f"✅ [登录] token 获取成功: {mask(token)}")
-                return token, data
-            print(f"⚠️ [登录] {login_url} 未返回 token，尝试下一个")
-
-        print(f"❌ [登录] 全部候选端点未识别 token: {json_preview(last_data)}")
-        return None, last_data
+        print("🔐 [登录] jsLogin (code → webToken)")
+        response = request_with_proxy(
+            "POST",
+            LOGIN_URL,
+            headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
+            json={"jsCode": code, "isLogin": True},
+            proxies=proxies,
+            server=server,
+        )
+        try:
+            data = response.json()
+        except Exception:
+            data = {"raw": response.text[:800]}
+        d = data.get("data") or {}
+        token = d.get("webToken")
+        if token:
+            print(f"✅ [登录] webToken 获取成功: {mask(token)}")
+            return token, data
+        print(f"❌ [登录] 未识别 webToken: {json_preview(data)}")
+        return None, data
     except Exception as exc:
         print(f"❌ [登录] 请求异常: {exc}")
         return None, None
 
-
-def response_message(data: Dict[str, Any]) -> str:
-    """从远端响应中提取适合展示的消息（源脚本 _response_message 移植）。"""
-    result = data.get("result")
-    if isinstance(result, str) and result:
-        return result
-
-    for key in ("text", "message", "msg"):
-        value = data.get(key)
-        if isinstance(value, str) and value:
-            return value
-    return "请求成功" if data.get("success") else "接口返回失败"
-
-
-def api_get(server: str, url: str, token: str, proxies: Dict[str, str] | None) -> Dict[str, Any]:
+def api_get(server: str, url: str, proxies: Dict[str, str] | None, web_token: str = "") -> Dict[str, Any]:
+    headers = common_headers()
+    if web_token:
+        headers["webtoken"] = web_token
     response = request_with_proxy(
         "GET",
         url,
-        headers=common_headers(token),
+        headers=headers,
         proxies=proxies,
         server=server,
     )
@@ -714,16 +628,19 @@ def api_get(server: str, url: str, token: str, proxies: Dict[str, str] | None) -
     except Exception:
         return {
             "code": -1,
-            "msg": f"JSON解析失败: {response.text[:300]}",
+            "message": f"JSON解析失败: {response.text[:300]}",
         }
 
 
-def api_post(server: str, url: str, token: str | None, proxies: Dict[str, str] | None, payload: Dict[str, Any]) -> Dict[str, Any]:
+def api_post(server: str, url: str, body: str, proxies: Dict[str, str] | None, web_token: str = "") -> Dict[str, Any]:
+    headers = common_headers()
+    if web_token:
+        headers["webtoken"] = web_token
     response = request_with_proxy(
         "POST",
         url,
-        headers=common_headers(token),
-        json=payload,
+        headers=headers,
+        data=body.encode("utf-8"),
         proxies=proxies,
         server=server,
     )
@@ -732,7 +649,7 @@ def api_post(server: str, url: str, token: str | None, proxies: Dict[str, str] |
     except Exception:
         return {
             "code": -1,
-            "msg": f"JSON解析失败: {response.text[:300]}",
+            "message": f"JSON解析失败: {response.text[:300]}",
         }
 
 
@@ -784,59 +701,77 @@ def save_token_cache(cache: Dict[str, Any]) -> None:
 def get_cached_token(server: str) -> str | None:
     cache = load_token_cache()
     data = cache.get(server)
-    if data and data.get("token") and data.get("expireTime"):
-        try:
-            expire = datetime.fromisoformat(data["expireTime"]).timestamp() * 1000
-            if time.time() * 1000 < expire - 3600 * 1000:
-                print(f"✅ [缓存] 使用 {server} token")
-                return data["token"]
-        except Exception as exc:
-            print(f"⚠️ [缓存] 过期时间解析异常: {exc}")
+    if data and data.get("sessionKey"):
+        print(f"✅ [缓存] 使用 {server} sessionKey")
+        return data["sessionKey"]
     return None
 
 
-def set_cached_token(server: str, token: str, expire_time: str) -> None:
+def set_cached_token(server: str, session_key: str) -> None:
     cache = load_token_cache()
-    cache[server] = {"token": token, "expireTime": expire_time, "updateTime": datetime.now().isoformat()}
+    cache[server] = {"sessionKey": session_key, "updateTime": datetime.now().isoformat()}
     save_token_cache(cache)
 
 
+def remove_cached_token(server: str) -> None:
+    cache = load_token_cache()
+    if cache.get(server):
+        del cache[server]
+        save_token_cache(cache)
+
+
+def add_sign(server: str, session_key: str, proxies: Dict[str, str] | None) -> Tuple[bool, str]:
+    """签到（2026-12-08 抓包确认）：POST /wxapi/user-sign/sign，header webToken"""
+    try:
+        resp = api_post(server, SIGN_URL, "{}", proxies, web_token=session_key)
+        code = resp.get("code")
+        msg = str(resp.get("data") or resp.get("message") or "")
+        if code == 0:
+            return True, msg
+        return False, msg or json_preview(resp)
+    except Exception as exc:
+        return False, str(exc)
+
+def get_user_info(server: str, session_key: str, proxies: Dict[str, str] | None) -> Tuple[bool, str, Any]:
+    try:
+        resp = api_get(server, f"{BASE_URL}/wxapi/openUser/getOpenUserInfo", proxies, web_token=session_key)
+        d = resp.get("data") or {}
+        return resp.get("code") == 0, d.get("nickName") or "", resp
+    except Exception as exc:
+        return False, str(exc), {}
+
+def validate_session(server: str, session_key: str, proxies: Dict[str, str] | None) -> bool:
+    """webToken 有效性验证：调 getOpenUserInfo"""
+    try:
+        resp = api_get(server, f"{BASE_URL}/wxapi/openUser/getOpenUserInfo", proxies, web_token=session_key)
+        d = resp.get("data") or {}
+        return bool(d.get("userId"))
+    except Exception:
+        return False
+
 def login_with_cache(server: str, proxies: Dict[str, str] | None) -> Tuple[str | None, Dict[str, Any] | None]:
-    """优先使用缓存 token（签到记录接口验证），失效自动 code 刷新"""
-    cache_token = get_cached_token(server)
-    if cache_token:
-        print("🔍 [缓存] 验证 token")
+    """优先使用缓存 sessionKey（用户信息接口验证），失效自动 code 刷新"""
+    cache_key = get_cached_token(server)
+    if cache_key:
+        print("🔍 [缓存] 验证 sessionKey")
         try:
-            record_resp = api_post(server, SIGN_RECORD_URL, cache_token, proxies, {"projectUuid": PROJECT_UUID})
-            if record_resp.get("code") == 200:
-                print("✅ [缓存] token 有效")
-                return cache_token, None
+            if validate_session(server, cache_key, proxies):
+                print("✅ [缓存] sessionKey 有效")
+                return cache_key, None
         except Exception as exc:
             print(f"⚠️ [缓存] 验证异常: {exc}")
-        print("⚠️ [缓存] token 已失效，重新登录")
+        print("⚠️ [缓存] sessionKey 已失效，重新登录")
 
     code = get_code_with_retry(server)
     if not code:
         return None, None
 
-    token, raw_login = login_by_code(server, code, proxies)
-    if not token:
+    session_key, raw_login = login_by_code(server, code, proxies)
+    if not session_key:
         return None, raw_login
 
-    expire_time = None
-    if raw_login and isinstance(raw_login, dict):
-        inner = raw_login.get("data")
-        if isinstance(inner, dict):
-            expire_time = inner.get("expireTime") or inner.get("expire_time")
-            expires_in = inner.get("expiresIn")
-            if not expire_time and isinstance(expires_in, (int, float)) and expires_in > 0:
-                expire_time = datetime.fromtimestamp(time.time() + expires_in).isoformat()
-    if not expire_time:
-        expire_time = datetime.fromtimestamp(time.time() + 24 * 3600).isoformat()
-    elif not isinstance(expire_time, str):
-        expire_time = datetime.fromtimestamp(expire_time / 1000).isoformat()
-    set_cached_token(server, token, expire_time)
-    return token, raw_login
+    set_cached_token(server, session_key)
+    return session_key, raw_login
 
 
 def run_account(index: int, total: int, server: str) -> Dict[str, Any]:
@@ -847,7 +782,7 @@ def run_account(index: int, total: int, server: str) -> Dict[str, Any]:
         "proxyIp": "-",
         "token": "-",
         "signMsg": "-",
-        "points": "-",
+        "score": "-",
         "error": "",
     }
 
@@ -863,64 +798,24 @@ def run_account(index: int, total: int, server: str) -> Dict[str, Any]:
     print(f"⏳ [延迟] 启动延迟 {delay}s")
     sleep(delay)
 
-    token, raw_login = login_with_cache(server, proxies)
-    if not token:
+    session_key, raw_login = login_with_cache(server, proxies)
+    if not session_key:
         result["error"] = f"登录失败: {json_preview(raw_login)}"
         return result
 
-    result["token"] = mask(token)
+    result["token"] = mask(session_key)
 
     try:
-        # 1. 查询签到记录，今日未签则自动签到
-        print("📋 [签到] 查询签到记录...")
-        record_resp = api_post(server, SIGN_RECORD_URL, token, proxies, {"projectUuid": PROJECT_UUID})
-        if record_resp.get("code") != 200:
-            result["signMsg"] = f"查询签到记录失败: {response_message(record_resp)}"
-            print(f"❌ [签到] {result['signMsg']}")
-        else:
-            record_result = record_resp.get("result")
-            signed_today = isinstance(record_result, dict) and record_result.get("isSignedToday") is True
-            if signed_today:
-                result["signMsg"] = "今日已签到"
-                print(f"✅ [签到] {result['signMsg']}")
-            else:
-                sleep(random.uniform(1.0, 2.0))
-                print("✍️ [签到] 今日未签到，执行签到...")
-                sign_resp = api_post(server, SIGN_IN_URL, token, proxies, {"projectUuid": PROJECT_UUID})
-                if sign_resp.get("code") == 200:
-                    extra = response_message(sign_resp)
-                    result["signMsg"] = "签到成功" if extra in ("", "请求成功") else f"签到成功: {extra}"
-                    print(f"✅ [签到] {result['signMsg']}")
-                else:
-                    result["signMsg"] = f"签到失败: {response_message(sign_resp)}"
-                    print(f"❌ [签到] {result['signMsg']}")
+        # 1. 每日签到
+        ok, sign_msg = add_sign(server, session_key, proxies)
+        result["signMsg"] = sign_msg
 
-        # 2. 查询会员积分（从 JWT 载荷解析 openid）
-        sleep(random.uniform(1.0, 2.0))
-        print("💰 [积分] 查询会员积分...")
-        openid = extract_openid(token)
-        if not openid:
-            result["points"] = "Token 缺少 openid，无法查询积分"
-            print(f"⚠️ [积分] {result['points']}")
-        else:
-            member_resp = api_post(server, MEMBER_DETAIL_URL, token, proxies, {
-                "projectUuid": PROJECT_UUID,
-                "openId": openid,
-            })
-            if member_resp.get("code") == 200:
-                member_result = member_resp.get("result")
-                points = member_result.get("points") if isinstance(member_result, dict) else None
-                if points is not None:
-                    result["points"] = str(points)
-                    print(f"✅ [积分] 当前积分: {points}")
-                else:
-                    result["points"] = "会员详情缺少积分字段"
-                    print(f"⚠️ [积分] {result['points']}")
-            else:
-                result["points"] = f"查询失败: {response_message(member_resp)}"
-                print(f"⚠️ [积分] {result['points']}")
+        # 2. 查询积分（照源脚本 GetUserInfo）
+        _, _, score = get_user_info(server, session_key, proxies)
+        result["score"] = str(score) if score is not None else "-"
 
-        result["success"] = True
+        if ok:
+            result["success"] = True
         return result
 
     except Exception as exc:
@@ -933,7 +828,7 @@ def build_notify(results: List[Dict[str, Any]]) -> str:
     success_count = sum(1 for item in results if item["success"])
     fail_count = len(results) - success_count
 
-    content = f"""🏟️ 文体未来荟任务结果
+    content = f"""🍺 雪花勇闯天涯任务结果
 
 ━━━━━━━━━━━━━━━━━━━━
 🏁 总结：{success_count} 成功 / {fail_count} 失败
@@ -947,7 +842,7 @@ def build_notify(results: List[Dict[str, Any]]) -> str:
         content += f"""
 🧩 账号 {idx}
 📝 签到：{res["signMsg"]}
-💰 积分：{res["points"]}
+⭐ 积分：{res["score"]}
 {icon} 结果：{"成功" if res["success"] else "失败"}
 """
 
@@ -977,7 +872,7 @@ def main() -> None:
                 "proxyIp": "-",
                 "token": "-",
                 "signMsg": "-",
-                "points": "-",
+                "score": "-",
                 "error": traceback.format_exc().strip(),
             })
 
@@ -990,13 +885,13 @@ def main() -> None:
 
     print()
     print("╔" + "═" * 50 + "╗")
-    print("║ 🏁 文体未来荟任务执行完成                    ║")
+    print("║ 🏁 雪花勇闯天涯任务执行完成                  ║")
     print(f"║ ✅ 成功: {success_count:<39}║")
     print(f"║ ❌ 失败: {fail_count:<39}║")
     print(f"║ 🕒 结束时间: {now_text():<32}║")
     print("╚" + "═" * 50 + "╝")
 
-    send_pushplus("🏟️ 文体未来荟任务完成", build_notify(results))
+    send_pushplus("🍺 雪花勇闯天涯任务完成", build_notify(results))
 
 
 if __name__ == "__main__":

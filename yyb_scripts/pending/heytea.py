@@ -13,36 +13,38 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 
 """
-name: OPPO商城
-cron: 54 6 * * *
-OPPO 小程序会员 code 版
+name: 喜茶
+cron: 44 7 * * *
+喜茶小程序动态 code 版
 
 功能：
-  1. 四端口本地服务获取微信 code
-  2. /user/pre/auth 使用 code 换 sessionId/encryptedSession/openId
-  3. 查询会员信息（积分/成长值/等级）与签到入口
-  4. 从签到 H5 页发现当期签到活动 id（按月轮换，发现失败回落内置 id）
-  5. 每日积分签到（cumulativeSignIn/signIn）
-  6. 签到后复查会员积分
-  7. PushPlus 推送
-  8. 品赞代理，业务请求优先代理，失败直连兜底
+  1. 本地 code 服务获取微信 code
+  2. 登录接口使用 code 换 authorization token（推断接口）
+  3. 每日签到任务（/award/114）
+  4. 查询会员积分（/member usableScore）
+  5. PushPlus 推送
+  6. 品赞代理，业务请求优先代理，失败直连兜底
 
 环境变量：
   PLUSPLUS_TOKEN    PushPlus token，可选
   QYWX_TOKEN        企业微信机器人 Webhook key，可选（机器人地址 ?key= 后面的值）
   PROXY_API         品赞代理提取 API，可选
   PROXY_TYPE        http / socks5，默认 http
+  CODE_SERVER       覆盖本地 code 服务地址，可选
 
 依赖：
   pip install requests
   socks5 代理需：
   pip install requests[socks]
+
+⚠️ 登录接口为推断，未经真机验证，失败请抓包核对
+   （源脚本为抓包 authorization Bearer token 型，仅含 /award/114 与 /member 两个接口）
 """
+
 
 import json
 import os
 import random
-import re
 import time
 import traceback
 from datetime import datetime
@@ -125,8 +127,8 @@ def _env_cache_save(cache: dict) -> bool:
 
 
 
-APP_NAME = "OPPO 小程序会员"
-APPID = "wxe705c556754a1de2"
+APP_NAME = "喜茶小程序"
+APPID = "wx696a42df4f2456d3"
 
 SERVERS = [
     (os.getenv("YYB_BASE") or "").strip().rstrip("/"),
@@ -147,27 +149,20 @@ PROXY_FETCH_INTERVAL = 3
 ENABLE_DIRECT_FALLBACK = True
 REQUEST_TIMEOUT = 30
 
-MINI_API = "https://omoapplet-api-cn.heytap.com"
-H5_API = "https://hd.opposhop.cn"
-APP_VERSION = "361"
-BUSINESS = 1
-# 仅作回落：2026-06 那期，已过期；当期 activityId 运行时从签到 H5 页发现
-FALLBACK_SIGN_ACTIVITY_ID = "2061050217641549824"
-FALLBACK_CREDITS_ADD_ACTION_ID = "1788913e6d9e4683b8b9ab0088733560"
-SIGN_PAGE = "https://hd.opposhop.cn/bp/b371ce270f7509f0?nightModelEnable=true&utm_source=huiyuanwx&utm_medium=me_qiandao"
+BASE_URL = "https://vip.heytea.com"
+LOGIN_URL = f"{BASE_URL}/api/service-login/vip/user/login_v2"
+SIGN_URL = f"{BASE_URL}/award/114"
+MEMBER_URL = f"{BASE_URL}/member"
 CACHE_DIR = os.environ.get("CODE_CACHE_DIR", os.path.join(os.path.expanduser("~"), "Documents", "写代码"))
 
 os.makedirs(CACHE_DIR, exist_ok=True)
 
-COOKIE_FILE = os.path.join(CACHE_DIR, "oppocookie.json")
+COOKIE_FILE = os.path.join(CACHE_DIR, "xichacookie.json")
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) MicroMessenger/3.9.12 MiniProgramEnv/Windows WindowsWechat/WMPF"
-)
-# 抓 H5 页面用手机端微信 UA，跟小程序 web-view 里的环境一致
-H5_USER_AGENT = (
-    "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/107.0.0.0 Mobile Safari/537.36 MicroMessenger/8.0.30"
+    "(KHTML, like Gecko) Chrome/116.0.0.0 Safari/537.36 "
+    "MicroMessenger/7.0.20.1781(0x6700143B) NetType/WIFI "
+    "MiniProgramEnv/Windows WindowsWechat/WMPF WindowsWechat(0x6309092b) XWEB/9079"
 )
 
 
@@ -208,7 +203,7 @@ def safe_data(resp: Dict[str, Any]) -> Dict[str, Any]:
 def log_title() -> None:
     print()
     print("╔" + "═" * 50 + "╗")
-    print("║ 📱 OPPO 小程序会员 code 版                   ║")
+    print("║ 🧋 喜茶小程序动态 code 版                     ║")
     print(f"║ 🕒 启动时间: {now_text():<32}║")
     print(f"║ 🔢 账号数量: {len(SERVERS):<34}║")
     print("╚" + "═" * 50 + "╝")
@@ -540,63 +535,39 @@ def get_code_with_retry(server: str) -> str | None:
 
 def common_headers(token: str | None = None) -> Dict[str, str]:
     headers = {
+        "x-version": "5.1.30",
+        "accept-encoding": "Gzip",
+        "accept-language": "zh-CN",
+        "client": "1",
+        "x-client": "weapp",
+        "x-region-id": "10",
+        "current-page": "/pages/member/mission_center/index",
+        "client-version": "2.236.0.p1",
         "User-Agent": USER_AGENT,
         "Content-Type": "application/json",
-        "Accept": "application/json, text/plain, */*",
-        "Referer": f"https://servicewechat.com/{APPID}/{APP_VERSION}/page-frame.html",
+        "region": "1",
+        "Accept": "application/prs.heytea.v1+json",
+        "xweb_xhr": "1",
+        "gmt-zone": "+08:00",
+        "version": "5.1.30",
+        "Sec-Fetch-Site": "cross-site",
+        "Sec-Fetch-Mode": "cors",
+        "Sec-Fetch-Dest": "empty",
+        "Referer": f"https://servicewechat.com/{APPID}/1012/page-frame.html",
     }
     if token:
-        headers["sessionId"] = token
+        headers["authorization"] = token
     return headers
 
 
-def mini_headers(session: Dict[str, str]) -> Dict[str, str]:
-    """小程序 API 请求头（照源脚本 miniHeaders）"""
-    return {
-        "User-Agent": USER_AGENT,
-        "Content-Type": "application/json",
-        "Accept": "application/json, text/plain, */*",
-        "s_channel": "oppo",
-        "source_type": "2",
-        "s_version": "010000",
-        "spCallSource": "oppohy",
-        "Referer": f"https://servicewechat.com/{APPID}/{APP_VERSION}/page-frame.html",
-        "sessionId": session.get("sessionId", ""),
-        "NEWOPPOSID": session.get("encryptedSession", ""),
-        "openid": session.get("openId", ""),
-        "sa_distinct_id": session.get("openId", ""),
-        "constToken": session.get("sessionId", ""),
-    }
-
-
-def h5_headers(session: Dict[str, str]) -> Dict[str, str]:
-    """签到 H5 活动页请求头（照源脚本 h5Headers）"""
-    cookie = "; ".join([
-        f"NEWOPPOSID={quote(session.get('encryptedSession', ''))}",
-        f"sessionId={quote(session.get('sessionId', ''))}",
-        f"openid={quote(session.get('openId', ''))}",
-    ])
-    return {
-        "User-Agent": H5_USER_AGENT,
-        "Content-Type": "application/json",
-        "Accept": "application/json, text/plain, */*",
-        "Origin": H5_API,
-        "Referer": SIGN_PAGE,
-        "sessionId": session.get("sessionId", ""),
-        "NEWOPPOSID": session.get("encryptedSession", ""),
-        "openid": session.get("openId", ""),
-        "sa_distinct_id": session.get("openId", ""),
-        "constToken": session.get("sessionId", ""),
-        "Cookie": cookie,
-    }
-
-
 def extract_token(data: Any) -> str | None:
+    """从登录响应中提取 authorization token（自动补 Bearer 前缀，与抓包形态一致）"""
     if not isinstance(data, dict):
         return None
 
     candidates = [
-        data.get("sessionId"),
+        data.get("authorization"),
+        data.get("Authorization"),
         data.get("token"),
         data.get("accessToken"),
         data.get("access_token"),
@@ -605,59 +576,65 @@ def extract_token(data: Any) -> str | None:
     inner = data.get("data")
     if isinstance(inner, dict):
         candidates.extend([
-            inner.get("sessionId"),
+            inner.get("authorization"),
             inner.get("token"),
             inner.get("accessToken"),
             inner.get("access_token"),
         ])
 
+        user = inner.get("user") or inner.get("userMain")
+        if isinstance(user, dict):
+            candidates.extend([
+                user.get("authorization"),
+                user.get("token"),
+            ])
+
     for item in candidates:
         if item and item != "null":
-            return str(item)
+            token = str(item)
+            if not token.lower().startswith("bearer"):
+                token = f"Bearer {token}"
+            return token
 
     return None
 
 
 def login_by_code(server: str, code: str, proxies: Dict[str, str] | None) -> Tuple[str | None, Dict[str, Any] | None]:
+    """login_v2（2026-12-08 反编译 common.js module93 确认）：
+    POST https://vip.heytea.com/api/service-login/vip/user/login_v2
+    body: {authCode: <Taro.login code>, channel: "W", client: "mini", loginType: "MINI", brand: "1000001"}
+    → {data: {token, expired_at, ...}}
+    """
     try:
-        print("🔐 [登录] 使用 code 换 token")
+        print("🔐 [登录] login_v2 (authCode → token)")
         response = request_with_proxy(
             "POST",
-            f"{MINI_API}/user/pre/auth",
-            headers={
-                "User-Agent": USER_AGENT,
-                "Content-Type": "application/json",
-                "Referer": f"https://servicewechat.com/{APPID}/{APP_VERSION}/page-frame.html",
+            LOGIN_URL,
+            headers=common_headers(),
+            json={
+                "authCode": code,
+                "channel": "W",
+                "client": "mini",
+                "loginType": "MINI",
+                "brand": "1000001",
             },
-            json={"code": code},
             proxies=proxies,
             server=server,
         )
-
         try:
             data = response.json()
         except Exception:
             data = {"raw": response.text[:800]}
-
-        if response.status_code != 200 or str(data.get("ret")) != "1":
-            print(f"❌ [登录] 登录失败: {json_preview(data)}")
-            return None, data
-
-        info = safe_data(data)
-        session_id = str(info.get("sessionId") or "")
-        if not session_id:
-            print(f"❌ [登录] 登录响应缺少 sessionId: {json_preview(data)}")
-            return None, data
-
-        print(f"✅ [登录] token 获取成功: {mask(session_id)}")
-        return session_id, {
-            "encryptedSession": str(info.get("encryptedSession") or ""),
-            "openId": str(info.get("openId") or ""),
-        }
+        d = data.get("data") or {}
+        token = d.get("token") or extract_token(data)
+        if token:
+            print(f"✅ [登录] token 获取成功: {mask(token)}")
+            return token, data
+        print(f"❌ [登录] 未识别 token: {json_preview(data)}")
+        return None, data
     except Exception as exc:
         print(f"❌ [登录] 请求异常: {exc}")
         return None, None
-
 
 def api_get(server: str, url: str, token: str, proxies: Dict[str, str] | None) -> Dict[str, Any]:
     response = request_with_proxy(
@@ -692,61 +669,6 @@ def api_post(server: str, url: str, token: str, proxies: Dict[str, str] | None, 
             "code": -1,
             "msg": f"JSON解析失败: {response.text[:300]}",
         }
-
-
-def mini_request(
-    server: str,
-    session: Dict[str, str],
-    method: str,
-    path: str,
-    proxies: Dict[str, str] | None,
-    params: Dict[str, Any] | None = None,
-    payload: Dict[str, Any] | None = None,
-) -> Dict[str, Any]:
-    url = f"{MINI_API}{path}"
-    if method.upper() == "GET":
-        response = request_with_proxy("GET", url, headers=mini_headers(session), params=params, proxies=proxies, server=server)
-    else:
-        response = request_with_proxy("POST", url, headers=mini_headers(session), json=payload if payload is not None else {}, proxies=proxies, server=server)
-
-    if response.status_code != 200:
-        raise Exception(f"{path} HTTP {response.status_code}: {response.text[:300]}")
-    try:
-        data = response.json()
-    except Exception:
-        raise Exception(f"{path} 响应非JSON: {response.text[:300]}")
-
-    ret = data.get("ret")
-    if ret is not None and str(ret) != "1":
-        raise Exception(f"{path} 失败: {data.get('errMsg') or data.get('message') or json_preview(data, 200)}")
-    return data
-
-
-def h5_request(
-    server: str,
-    session: Dict[str, str],
-    method: str,
-    path: str,
-    proxies: Dict[str, str] | None,
-    params: Dict[str, Any] | None = None,
-    payload: Dict[str, Any] | None = None,
-) -> Dict[str, Any]:
-    url = f"{H5_API}{path}"
-    if method.upper() == "GET":
-        response = request_with_proxy("GET", url, headers=h5_headers(session), params=params, proxies=proxies, server=server)
-    else:
-        response = request_with_proxy("POST", url, headers=h5_headers(session), json=payload if payload is not None else {}, proxies=proxies, server=server)
-
-    if response.status_code != 200:
-        raise Exception(f"{path} HTTP {response.status_code}: {response.text[:300]}")
-    try:
-        data = response.json()
-    except Exception:
-        raise Exception(f"{path} 响应非JSON: {response.text[:300]}")
-
-    if not (data.get("code") == 200 or data.get("succeed") is True):
-        raise Exception(f"{path} 失败: {data.get('message') or data.get('errorMessage') or json_preview(data, 200)}")
-    return data
 
 
 # ====================== Token缓存管理 ======================
@@ -808,11 +730,9 @@ def get_cached_token(server: str) -> str | None:
     return None
 
 
-def set_cached_token(server: str, token: str, expire_time: str, extra: Dict[str, Any] | None = None) -> None:
+def set_cached_token(server: str, token: str, expire_time: str) -> None:
     cache = load_token_cache()
     cache[server] = {"token": token, "expireTime": expire_time, "updateTime": datetime.now().isoformat()}
-    if extra:
-        cache[server].update(extra)
     save_token_cache(cache)
 
 
@@ -822,14 +742,8 @@ def login_with_cache(server: str, proxies: Dict[str, str] | None) -> Tuple[str |
     if cache_token:
         print("🔍 [缓存] 验证 token")
         try:
-            entry = load_token_cache().get(server, {}) or {}
-            session = {
-                "sessionId": cache_token,
-                "encryptedSession": str(entry.get("encryptedSession") or ""),
-                "openId": str(entry.get("openId") or ""),
-            }
-            member_resp = mini_request(server, session, "GET", "/member/info", proxies, params={"sessionId": cache_token})
-            if str(member_resp.get("ret")) == "1":
+            member_resp = api_get(server, MEMBER_URL, cache_token, proxies)
+            if isinstance(member_resp.get("data"), dict) and member_resp.get("data"):
                 print("✅ [缓存] token 有效")
                 return cache_token, None
         except Exception as exc:
@@ -844,144 +758,45 @@ def login_with_cache(server: str, proxies: Dict[str, str] | None) -> Tuple[str |
     if not token:
         return None, raw_login
 
-    expire_time = datetime.fromtimestamp(time.time() + 24 * 3600).isoformat()
-    set_cached_token(server, token, expire_time, extra=raw_login if isinstance(raw_login, dict) else None)
+    expire_time = None
+    if raw_login and isinstance(raw_login, dict):
+        inner = raw_login.get("data")
+        if isinstance(inner, dict):
+            expire_time = inner.get("expireTime") or inner.get("expire_time")
+            expires_in = inner.get("expiresIn")
+            if not expire_time and isinstance(expires_in, (int, float)) and expires_in > 0:
+                expire_time = datetime.fromtimestamp(time.time() + expires_in).isoformat()
+    if not expire_time:
+        expire_time = datetime.fromtimestamp(time.time() + 24 * 3600).isoformat()
+    elif not isinstance(expire_time, str):
+        expire_time = datetime.fromtimestamp(expire_time / 1000).isoformat()
+    set_cached_token(server, token, expire_time)
     return token, raw_login
 
 
-def query_member(server: str, session: Dict[str, str], proxies: Dict[str, str] | None) -> Dict[str, Any]:
-    member_resp = mini_request(server, session, "GET", "/member/info", proxies, params={"sessionId": session.get("sessionId", "")})
-    member = safe_data(member_resp)
-    base: Dict[str, Any] = {}
-    try:
-        base_resp = mini_request(server, session, "GET", "/member/baseInfo", proxies, params={"sessionId": session.get("sessionId", "")})
-        base = safe_data(base_resp)
-    except Exception:
-        pass
-
-    user_name = member.get("userName") or base.get("userName") or "未知"
-    phone = base.get("pnumber") or ""
-    point_amount = member.get("pointAmount") if member.get("pointAmount") is not None else 0
-    growth_value = member.get("growthValue") if member.get("growthValue") is not None else 0
-    grade_code = member.get("gradeCode") or "未知"
-    print(f"👤 [会员] 用户: {user_name}，积分: {point_amount}，成长值: {growth_value}，等级: {grade_code}")
-    if phone:
-        print(f"👤 [会员] 手机号: {phone}")
-    return member
+def daily_sign(server: str, token: str, proxies: Dict[str, str] | None) -> str:
+    """每日签到任务：POST /award/114（源脚本直接打印签到响应）"""
+    resp = api_post(server, SIGN_URL, token, proxies, {})
+    if resp.get("message") or resp.get("msg"):
+        message = resp.get("message") or resp.get("msg")
+    elif resp.get("data"):
+        message = json_preview(resp.get("data"), 200)
+    else:
+        message = json_preview(resp, 200)
+    print(f"📝 [签到] 任务响应: {message}")
+    return str(message)
 
 
-def query_entrance(server: str, session: Dict[str, str], proxies: Dict[str, str] | None) -> None:
-    result = mini_request(server, session, "GET", "/activity/signIn/entrance", proxies, params={"sessionId": session.get("sessionId", "")})
-    data = safe_data(result)
-    started = "已开启" if data.get("signInIsStarted") else "未开启"
-    sign_days = data.get("signInDays") if data.get("signInDays") is not None else "-"
-    print(f"🚪 [签到入口] {started}，连续/累计天数: {sign_days}")
+def query_points(server: str, token: str, proxies: Dict[str, str] | None) -> str:
+    """查询会员积分：GET /member data.usableScore"""
+    resp = api_get(server, MEMBER_URL, token, proxies)
+    usable_score = safe_data(resp).get("usableScore")
+    if usable_score is None:
+        print(f"⚠️ [积分] 获取积分失败: {json_preview(resp, 300)}")
+        return "-"
 
-
-def discover_sign_activity(server: str, proxies: Dict[str, str] | None) -> Tuple[str | None, str | None]:
-    """从签到 H5 页发现当期活动 id（只读），失败返回 None 回落内置 id"""
-    try:
-        response = request_with_proxy(
-            "GET",
-            SIGN_PAGE,
-            headers={
-                "User-Agent": H5_USER_AGENT,
-                "Accept": "text/html,*/*",
-                "Referer": SIGN_PAGE,
-            },
-            proxies=proxies,
-            server=server,
-        )
-        html = response.text if response.status_code == 200 else ""
-        if not html:
-            print(f"⚠️ [签到活动] 页面不可读 HTTP {response.status_code}，回落到内置 id")
-            return None, None
-
-        anchor = re.search(r'"type"\s*:\s*"SignIn"', html)
-        if not anchor:
-            print("⚠️ [签到活动] 页面里没有 SignIn 楼层（活动可能真的下线了），回落到内置 id")
-            return None, None
-
-        segment = html[anchor.start():anchor.start() + 2000]
-        id_match = re.search(r'"activityInfo"\s*:\s*\{[^{}]*"activityId"\s*:\s*"(\d+)"', segment)
-        name_match = re.search(r'"activityName"\s*:\s*"((?:[^"\\]|\\.)*)"', segment)
-        action_match = re.search(r'"creditsAddActionId"\s*:\s*"([0-9a-f]{32})"', segment)
-        if not id_match:
-            print("⚠️ [签到活动] SignIn 楼层里没有 activityId，回落到内置 id")
-            return None, None
-
-        name = name_match.group(1) if name_match else ""
-        print(f"✅ [签到活动] {name or '未命名'} (activityId={id_match.group(1)})")
-        return id_match.group(1), (action_match.group(1) if action_match else None)
-    except Exception as exc:
-        print(f"⚠️ [签到活动] 发现失败: {exc}，回落到内置 id")
-        return None, None
-
-
-def award_type_name(award_type: Any) -> str:
-    mapping = {0: "无奖励", 1: "积分", 2: "优惠券", 3: "抽奖机会"}
-    try:
-        return mapping.get(int(award_type), f"类型{award_type}")
-    except (TypeError, ValueError):
-        return f"类型{award_type}"
-
-
-def get_sign_detail(server: str, session: Dict[str, str], activity_id: str, action_id: str, proxies: Dict[str, str] | None) -> Dict[str, Any]:
-    result = h5_request(server, session, "GET", "/api/cn/oapi/marketing/cumulativeSignIn/getSignInDetail", proxies, params={
-        "activityId": activity_id,
-        "creditsAddActionId": action_id,
-        "business": BUSINESS,
-    })
-    return safe_data(result)
-
-
-def query_sign_detail(server: str, session: Dict[str, str], activity_id: str, action_id: str, proxies: Dict[str, str] | None) -> Tuple[Dict[str, Any], bool]:
-    detail = get_sign_detail(server, session, activity_id, action_id, proxies)
-    awards = detail.get("baseAwards") if isinstance(detail.get("baseAwards"), list) else []
-
-    today = datetime.now().strftime("%Y-%m-%d")
-    award: Dict[str, Any] = {}
-    for item in awards:
-        if isinstance(item, dict) and str(item.get("signTime") or "")[:10] == today:
-            award = item
-            break
-    if not award and awards and isinstance(awards[0], dict):
-        award = awards[0]
-
-    signed = to_float(award.get("status")) == 1
-    award_desc = str(award.get("awardValue", "-"))
-    if award.get("awardType") is not None:
-        award_desc += award_type_name(award.get("awardType"))
-    sign_day_num = detail.get("signInDayNum") if detail.get("signInDayNum") is not None else 0
-    state_text = "今日已签" if signed else "今日未签"
-    print(f"📅 [签到详情] {state_text}，已签天数: {sign_day_num}，今日奖励: {award_desc}")
-    return detail, signed
-
-
-def sign_in(server: str, session: Dict[str, str], activity_id: str, action_id: str, proxies: Dict[str, str] | None) -> str:
-    detail, signed = query_sign_detail(server, session, activity_id, action_id, proxies)
-    if signed:
-        print("✅ [签到] 今日已签到，跳过")
-        return "今日已签到"
-
-    result = h5_request(server, session, "POST", "/api/cn/oapi/marketing/cumulativeSignIn/signIn", proxies, payload={
-        "activityId": activity_id,
-        "captchaCode": "",
-        "creditsAddActionId": action_id,
-        "business": BUSINESS,
-    })
-    data = safe_data(result)
-    if data.get("receiveStatus") is False:
-        msg = data.get("receiveFailMsg") or result.get("message") or "未知原因"
-        print(f"❌ [签到] 签到失败: {msg}")
-        return f"签到失败: {msg}"
-
-    award_desc = str(data.get("awardValue", "-"))
-    if data.get("awardType") is not None:
-        award_desc += award_type_name(data.get("awardType"))
-    print(f"✅ [签到] 签到成功，获得 {award_desc}")
-    query_sign_detail(server, session, activity_id, action_id, proxies)
-    return f"签到成功，获得 {award_desc}"
+    print(f"⭐ [积分] 拥有积分: {usable_score}")
+    return str(usable_score)
 
 
 def run_account(index: int, total: int, server: str) -> Dict[str, Any]:
@@ -991,9 +806,8 @@ def run_account(index: int, total: int, server: str) -> Dict[str, Any]:
         "proxyStatus": "未使用代理",
         "proxyIp": "-",
         "token": "-",
-        "memberMsg": "-",
         "signMsg": "-",
-        "pointsMsg": "-",
+        "points": "-",
         "error": "",
     }
 
@@ -1017,33 +831,14 @@ def run_account(index: int, total: int, server: str) -> Dict[str, Any]:
     result["token"] = mask(token)
 
     try:
-        entry = load_token_cache().get(server, {}) or {}
-        session = {
-            "sessionId": token,
-            "encryptedSession": str(entry.get("encryptedSession") or ""),
-            "openId": str(entry.get("openId") or ""),
-        }
+        print("📝 [签到] 开始签到")
+        result["signMsg"] = daily_sign(server, token, proxies)
 
-        member = query_member(server, session, proxies)
-        result["memberMsg"] = f"{member.get('userName') or '未知'} / 等级 {member.get('gradeCode') or '未知'}"
+        sleep(5)  # 源脚本每次请求后等待 5s
 
-        query_entrance(server, session, proxies)
+        result["points"] = query_points(server, token, proxies)
 
-        activity_id, action_id = discover_sign_activity(server, proxies)
-        if not activity_id:
-            activity_id = FALLBACK_SIGN_ACTIVITY_ID
-            print(f"⚠️ [签到活动] 使用内置 activityId: {activity_id}（活动 id 按月轮换，若提示活动已结束属正常，等新一期）")
-        if not action_id:
-            action_id = FALLBACK_CREDITS_ADD_ACTION_ID
-
-        sign_msg = sign_in(server, session, activity_id, action_id, proxies)
-        result["signMsg"] = sign_msg
-
-        member = query_member(server, session, proxies)
-        point_amount = member.get("pointAmount") if member.get("pointAmount") is not None else 0
-        result["pointsMsg"] = str(point_amount)
-
-        result["success"] = sign_msg == "今日已签到" or sign_msg.startswith("签到成功")
+        result["success"] = True
         return result
 
     except Exception as exc:
@@ -1056,7 +851,7 @@ def build_notify(results: List[Dict[str, Any]]) -> str:
     success_count = sum(1 for item in results if item["success"])
     fail_count = len(results) - success_count
 
-    content = f"""📱 OPPO 小程序会员任务结果
+    content = f"""🧋 喜茶任务结果
 
 ━━━━━━━━━━━━━━━━━━━━
 🏁 总结：{success_count} 成功 / {fail_count} 失败
@@ -1069,9 +864,8 @@ def build_notify(results: List[Dict[str, Any]]) -> str:
 
         content += f"""
 🧩 账号 {idx}
-👤 会员：{res["memberMsg"]}
 📝 签到：{res["signMsg"]}
-💰 积分：{res["pointsMsg"]}
+⭐ 积分：{res["points"]}
 {icon} 结果：{"成功" if res["success"] else "失败"}
 """
 
@@ -1100,9 +894,8 @@ def main() -> None:
                 "proxyStatus": "-",
                 "proxyIp": "-",
                 "token": "-",
-                "memberMsg": "-",
                 "signMsg": "-",
-                "pointsMsg": "-",
+                "points": "-",
                 "error": traceback.format_exc().strip(),
             })
 
@@ -1115,13 +908,13 @@ def main() -> None:
 
     print()
     print("╔" + "═" * 50 + "╗")
-    print("║ 🏁 OPPO 小程序会员任务执行完成               ║")
+    print("║ 🏁 喜茶任务执行完成                          ║")
     print(f"║ ✅ 成功: {success_count:<39}║")
     print(f"║ ❌ 失败: {fail_count:<39}║")
     print(f"║ 🕒 结束时间: {now_text():<32}║")
     print("╚" + "═" * 50 + "╝")
 
-    send_pushplus("📱 OPPO 小程序会员任务完成", build_notify(results))
+    send_pushplus("🧋 喜茶任务完成", build_notify(results))
 
 
 if __name__ == "__main__":

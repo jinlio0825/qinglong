@@ -13,17 +13,13 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 
 """
-name: 沪上阿姨
-cron: 15 7 * * *
-沪上阿姨小程序签到动态 code 版（企迈 qmai 白标平台）
+一汽丰田丰享汇动态 code 版
 
 功能：
-  1. 本地 code 服务获取微信 code（可选多端口多账号）
-  2. /account-center/oauth/mini-app-login 使用 code 换 token（Qm-User-Token）
-     —— 企迈 AES-GCM 加密登录（实证，同平台 qmai 脚本验证通过）；
-     企迈全站接口（含签到/积分等业务接口）统一走 AES-GCM 加密请求
-  3. 每日签到（/web/cmk-center/sign/takePartInSign，活动 id 每月 1 号可能变化，可用环境变量覆盖）
-  4. 查询积分（/web/catering2-apiserver/crm/points-info）
+  1. 四端口本地服务获取微信 code
+  2. /fxh-bff/app/wx/scx/login 使用 code 换 token
+  3. 每日签到
+  4. 查询会员积分
   5. PushPlus 推送
   6. 品赞代理，业务请求优先代理，失败直连兜底
 
@@ -32,18 +28,13 @@ cron: 15 7 * * *
   QYWX_TOKEN        企业微信机器人 Webhook key，可选（机器人地址 ?key= 后面的值）
   PROXY_API         品赞代理提取 API，可选
   PROXY_TYPE        http / socks5，默认 http
-  HSAY_BRAND_ID     企迈 brandId，登录报「品牌Id为空」时必填（抓包小程序登录请求体获取）
-  CODE_SERVER       本地 code 服务地址，默认 127.0.0.1:8088
-  HSAY_ACTIVITY_ID  签到活动 id（积分快失效的下月 1 号会变），默认 702822503017398273
-  HSAY_SIGN_URL     签到接口地址，默认 https://webapi.qmai.cn/web/cmk-center/sign/takePartInSign
 
 依赖：
-  pip install requests pycryptodome
+  pip install requests
   socks5 代理需：
   pip install requests[socks]
 """
 
-import base64
 import json
 import os
 import random
@@ -55,22 +46,15 @@ from urllib.parse import quote
 
 import requests
 
-try:
-    from Crypto.Cipher import AES
-except ImportError:
-    AES = None
 
+APP_NAME = "一汽丰田丰享汇小程序"
+APPID = "wxdc0171c19d8ff575"
 
-APP_NAME = "沪上阿姨"
-APPID = "wxd92a2d29f8022f40"
-BRAND_ID = os.getenv("HSAY_BRAND_ID", "")  # qmai 平台 brandId（登录返回「品牌Id为空」时必填，抓包小程序请求体获取）
-
-SERVERS = [
-    "127.0.0.1:8088",
-]
-
+SERVERS = [os.getenv("YYB_BASE") or ""]
+# --- 适配补丁：原脚本硬编码作者内网地址，改为支持 CODE_SERVER 环境变量 ---
 if os.getenv("CODE_SERVER"):
     SERVERS = [os.getenv("CODE_SERVER")]
+
 
 PLUSPLUS_TOKEN = os.getenv("PLUSPLUS_TOKEN", "")
 PROXY_API = os.getenv("PROXY_API", "")
@@ -82,29 +66,18 @@ PROXY_FETCH_INTERVAL = 3
 ENABLE_DIRECT_FALLBACK = True
 REQUEST_TIMEOUT = 30
 
-BASE_URL = "https://webapi.qmai.cn"
-LOGIN_URL = f"{BASE_URL}/web/account-center/oauth/mini-app-login"
-
-SIGN_URL = os.getenv("HSAY_SIGN_URL", f"{BASE_URL}/web/cmk-center/sign/takePartInSign")
-ACTIVITY_ID = os.getenv("HSAY_ACTIVITY_ID", "702822503017398273")
-POINTS_URL = f"{BASE_URL}/web/catering2-apiserver/crm/points-info"
-
-# —— 企迈全站 AES-GCM 加密固定参数（源自解包 requestEncryptSdk，同平台脚本验证）——
-KEY_RAW = "mN6KpXq8Sv2WxYz9LdFcRgHjMnBvCtDxZaS3QwE5rT0yU7I4O1A"
-KEY_VERSION = "1.0.0"
-META_HEADER = "QM-Encrypt-Meta"
-STORE_ID = ""  # 沪上阿姨无固定门店 id，store-id 头留空
+BASE_URL = "https://fxh.ftms.com.cn"
+LOGIN_URL = f"{BASE_URL}/fxh-bff/app/wx/scx/login"
+POINTS_URL = f"{BASE_URL}/fxh-bff/app/membership/pointsSum"
+SIGN_URL = f"{BASE_URL}/fxh-bff/app/membership/signIn"
 CACHE_DIR = os.environ.get("CODE_CACHE_DIR", os.path.join(os.path.expanduser("~"), "Documents", "写代码"))
 
 os.makedirs(CACHE_DIR, exist_ok=True)
 
-COOKIE_FILE = os.path.join(CACHE_DIR, "hsaycookie.json")
+COOKIE_FILE = os.path.join(CACHE_DIR, "fxhcookie.json")
 USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36 "
-    "MicroMessenger/7.0.20.1781(0x6700143B) NetType/WIFI "
-    "MiniProgramEnv/Windows WindowsWechat/WMPF WindowsWechat(0x63090a13) "
-    "UnifiedPCWindowsWechat(0xf2541923) XWEB/19823"
+    "Mozilla/5.0 (Linux; Android 12; M2012K11AC Build/SKQ1.220303.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Version/4.0 Chrome/134.0.6998.136 Mobile Safari/537.36 MicroMessenger/8.0.48.2580(0x28003036) MiniProgramEnv/android"
 )
 
 
@@ -130,13 +103,6 @@ def json_preview(data: Any, limit: int = 800) -> str:
         return str(data)[:limit]
 
 
-def to_float(value: Any) -> float:
-    try:
-        return float(value or 0)
-    except (TypeError, ValueError):
-        return 0.0
-
-
 def safe_data(resp: Dict[str, Any]) -> Dict[str, Any]:
     """Safely extract 'data' from an API response, handling null/missing."""
     return resp.get("data") or {}
@@ -145,7 +111,7 @@ def safe_data(resp: Dict[str, Any]) -> Dict[str, Any]:
 def log_title() -> None:
     print()
     print("╔" + "═" * 50 + "╗")
-    print("║ 🥤 沪上阿姨小程序签到 code 版               ║")
+    print("║ 🚗 一汽丰田丰享汇动态 code 版               ║")
     print(f"║ 🕒 启动时间: {now_text():<32}║")
     print(f"║ 🔢 账号数量: {len(SERVERS):<34}║")
     print("╚" + "═" * 50 + "╝")
@@ -312,7 +278,6 @@ def request_with_proxy(
     return session.request(method, url, **kwargs)
 
 
-
 def send_qywx(title, content):
     """企业微信机器人推送（Webhook）。未配置 QYWX_TOKEN 时自动跳过。"""
     if not QYWX_TOKEN:
@@ -334,6 +299,8 @@ def send_qywx(title, content):
     except Exception as _exc:
         print("[企业微信] 推送异常:", _exc)
         return False
+
+
 def send_pushplus(title: str, content: str) -> None:
     send_qywx(title, content)  # 企业微信推送（QYWX_TOKEN 未配置时自动跳过）
     if not PLUSPLUS_TOKEN:
@@ -404,193 +371,19 @@ def get_code(server: str) -> str | None:
         return None
 
 
-# ============================================================
-# YYB 取码重试（本脚本自带，不依赖共享模块）
-# 青龙按文件路径执行脚本，import 同目录模块不可靠，故内联。
-# ============================================================
-YYB_RETRY_TIMES = int(os.getenv("YYB_RETRY_TIMES", "3") or 3)
-YYB_RETRY_BASE = float(os.getenv("YYB_RETRY_BASE", "3") or 3)
-
-
-def _yyb_pending_file() -> str:
-    """记录"今天没取到码"的站位，下一轮优先重试。"""
-    d = os.getenv("YYB_PENDING_DIR", "").strip()
-    if not d:
-        d = os.path.join(os.path.expanduser("~"), ".yyb_pending")
-    try:
-        os.makedirs(d, exist_ok=True)
-    except Exception:
-        return ""
-    return os.path.join(d, "code_pending.txt")
-
-
-def _yyb_mark_pending(name: str, reason: str) -> None:
-    p = _yyb_pending_file()
-    if not p:
-        return
-    try:
-        with open(p, "a", encoding="utf-8") as f:
-            f.write("%s\t%s\t%s\n" % (name, datetime.now().isoformat(), reason[:120]))
-        print(f"📝 [重试] 已记入待重试队列: {p}")
-    except Exception:
-        pass
-
-
-def _yyb_clear_pending(name: str) -> None:
-    p = _yyb_pending_file()
-    if not p or not os.path.exists(p):
-        return
-    try:
-        keep = []
-        with open(p, encoding="utf-8") as f:
-            for line in f:
-                if not line.startswith(name + "\t"):
-                    keep.append(line)
-        with open(p, "w", encoding="utf-8") as f:
-            f.writelines(keep)
-    except Exception:
-        pass
-
-
-def get_code_with_retry(server: str) -> str | None:
-    """带指数退避的取码。
-
-    取码失败（429 频控 / 502 / 超时）时不再直接放弃：
-      - 按 YYB_RETRY_BASE 递增等待后重试 YYB_RETRY_TIMES 次
-      - 仍失败则记入 pending，下次运行优先重试
-    注意：不对 429 做激进重试（会加重频控），等待时间随次数放大。
-    """
-    wait = YYB_RETRY_BASE
-    for attempt in range(1, YYB_RETRY_TIMES + 1):
-        code = get_code(server)
-        if code:
-            _yyb_clear_pending(APP_NAME)
-            return code
-        if attempt >= YYB_RETRY_TIMES:
-            break
-        print(f"⏳ [重试] 取码失败，{wait:.0f}s 后第 {attempt}/{YYB_RETRY_TIMES - 1} 次重试")
-        time.sleep(wait)
-        wait *= 3
-
-    print(f"❌ [重试] {YYB_RETRY_TIMES} 次仍未取到 code")
-    _yyb_mark_pending(APP_NAME, "get_code exhausted")
-    return None
-
-
-def b64relax(value: str) -> bytes:
-    """宽松 base64 解码（自动补齐 padding）。"""
-    return base64.b64decode(value + "=" * ((4 - len(value) % 4) % 4))
-
-
-def derive_key(raw: str) -> bytes:
-    """解包 M()：宽松 base64 解码，非 32 字节则取前 32 补零。"""
-    try:
-        b = b64relax(raw)
-    except Exception:
-        b = raw.encode("utf-8")
-    if len(b) == 32:
-        return b
-    out = bytearray(32)
-    out[: min(len(b), 32)] = b[:32]
-    return bytes(out)
-
-
-KEY = derive_key(KEY_RAW)
-
-
-def gcm_encrypt(plaintext: str, iv: bytes) -> str:
-    """AES-256-GCM：返回 base64(ciphertext + 16字节tag)。"""
-    cipher = AES.new(KEY, AES.MODE_GCM, nonce=iv)
-    enc, tag = cipher.encrypt_and_digest(plaintext.encode("utf-8"))
-    return base64.b64encode(enc + tag).decode("utf-8")
-
-
-def gcm_decrypt(payload_b64: str, iv: bytes) -> str:
-    buf = base64.b64decode(payload_b64)
-    tag = buf[-16:]
-    data = buf[:-16]
-    cipher = AES.new(KEY, AES.MODE_GCM, nonce=iv)
-    return cipher.decrypt_and_verify(data, tag).decode("utf-8")
-
-
 def common_headers(token: str | None = None) -> Dict[str, str]:
-    """企迈平台固定头（参考源脚本与同平台契约）。"""
     headers = {
         "User-Agent": USER_AGENT,
-        "Accept": "v=1.0",
         "Content-Type": "application/json",
+        "Accept": "*/*",
         "xweb_xhr": "1",
-        "qm-from-type": "catering",
-        "qm-from": "wechat",
-        "scene": "1101",
-        "store-id": STORE_ID,
-        "multi-store-id": "",
-        "accept-language": "zh-CN",
-        "sec-fetch-site": "cross-site",
-        "sec-fetch-mode": "cors",
-        "sec-fetch-dest": "empty",
-        "Referer": f"https://servicewechat.com/{APPID}/1/page-frame.html",
+        "Referer": f"https://servicewechat.com/{APPID}/0/page-frame.html",
+        "Accept-Language": "zh-CN,zh;q=0.9",
     }
     if token:
-        headers["qm-user-token"] = token
+        headers["Authorization"] = token
+        headers["sessionKey"] = token
     return headers
-
-
-def qmai_request(
-    method: str,
-    url: str,
-    body: Dict[str, Any],
-    token: str = "",
-    extra_headers: Dict[str, str] | None = None,
-    proxies: Dict[str, str] | None = None,
-    server: str = "",
-) -> Dict[str, Any]:
-    """企迈加密请求：AES-GCM 请求体 + QM-Encrypt-Meta 头，响应加密时自动解密。"""
-    if AES is None:
-        return {"status": False, "code": -1, "message": "缺少 pycryptodome，请先 pip install pycryptodome"}
-
-    payload_obj = dict(body or {})
-    if not payload_obj.get("appid"):
-        payload_obj["appid"] = APPID
-    iv = os.urandom(12)
-    ts = int(time.time() * 1000)
-    meta = base64.b64encode(
-        json.dumps({
-            "version": KEY_VERSION,
-            "timestamp": ts,
-            "iv": base64.b64encode(iv).decode("utf-8"),
-        }).encode("utf-8")
-    ).decode("utf-8")
-
-    headers = common_headers(token)
-    headers[META_HEADER] = meta
-    if extra_headers:
-        headers.update(extra_headers)
-
-    response = request_with_proxy(
-        method,
-        url,
-        headers=headers,
-        json={"payload": gcm_encrypt(json.dumps(payload_obj), iv)},
-        proxies=proxies,
-        server=server,
-    )
-    try:
-        data = response.json()
-    except Exception:
-        return {"status": False, "code": -1, "message": f"JSON解析失败: {response.text[:300]}"}
-
-    if isinstance(data, dict) and isinstance(data.get("payload"), str):
-        rmeta = response.headers.get(META_HEADER) or response.headers.get(META_HEADER.lower())
-        if not rmeta:
-            return {"status": False, "code": -1, "message": "响应加密但缺少 QM-Encrypt-Meta"}
-        try:
-            meta_obj = json.loads(b64relax(rmeta).decode("utf-8"))
-            return json.loads(gcm_decrypt(data["payload"], b64relax(meta_obj["iv"])))
-        except Exception as exc:
-            return {"status": False, "code": -1, "message": f"响应解密失败: {exc}"}
-
-    return data
 
 
 def extract_token(data: Any) -> str | None:
@@ -613,7 +406,7 @@ def extract_token(data: Any) -> str | None:
             inner.get("jwt"),
         ])
 
-        user = inner.get("user")
+        user = inner.get("customerInfoCacheDto")
         if isinstance(user, dict):
             candidates.extend([
                 user.get("token"),
@@ -631,22 +424,42 @@ def extract_token(data: Any) -> str | None:
 
 def login_by_code(server: str, code: str, proxies: Dict[str, str] | None) -> Tuple[str | None, Dict[str, Any] | None]:
     try:
-        print("🔐 [登录] 使用 code 换 qm-user-token（企迈 AES-GCM 加密登录）")
-        data = qmai_request(
+        print("🔐 [登录] 使用 code 换 token")
+        response = request_with_proxy(
             "POST",
             LOGIN_URL,
-            {"code": code, "eVersion": "1.0", "appid": APPID},
+            headers=common_headers(),
+            json={
+                "nickName": "微信用户",
+                "gender": 0,
+                "language": "",
+                "city": "",
+                "province": "",
+                "country": "",
+                "avatarUrl": "",
+                "iv": "",
+                "signature": "",
+                "jsCode": code,
+                "headImg": "",
+            },
             proxies=proxies,
             server=server,
         )
-        if not (data.get("status") is True and int(data.get("code") or 0) == 0):
-            print(f"❌ [登录] 接口返回失败: {json_preview(data)}")
-            return None, data
+
+        try:
+            data = response.json()
+        except Exception:
+            data = {"raw": response.text[:800]}
 
         token = extract_token(data)
         if token:
             print(f"✅ [登录] token 获取成功: {mask(token)}")
             return token, data
+
+        if isinstance(data, dict) and isinstance(data.get("data"), dict) and data["data"].get("hasLogin") is False:
+            print("❌ [登录] 该微信号还没在丰享汇注册/绑定（服务端返回 hasLogin:false），"
+                  "需先在小程序「一汽丰田丰享汇」里手动完成注册后再跑")
+            return None, data
 
         print(f"❌ [登录] 未识别 token 字段: {json_preview(data)}")
         return None, data
@@ -655,30 +468,22 @@ def login_by_code(server: str, code: str, proxies: Dict[str, str] | None) -> Tup
         return None, None
 
 
-def api_get(server: str, url: str, token: str, proxies: Dict[str, str] | None, headers: Dict[str, str] | None = None) -> Dict[str, Any]:
-    """业务 GET：企迈加密契约统一 POST + 加密 body（照 smallfawn qmai.js request()）。"""
-    return qmai_request(
+def api_post(server: str, url: str, token: str, proxies: Dict[str, str] | None, payload: Dict[str, Any]) -> Dict[str, Any]:
+    response = request_with_proxy(
         "POST",
         url,
-        {},
-        token=token or "",
-        extra_headers=headers,
+        headers=common_headers(token),
+        json=payload,
         proxies=proxies,
         server=server,
     )
-
-
-def api_post(server: str, url: str, token: str, proxies: Dict[str, str] | None, payload: Dict[str, Any], headers: Dict[str, str] | None = None) -> Dict[str, Any]:
-    """业务 POST：企迈接口走 AES-GCM 加密请求。"""
-    return qmai_request(
-        "POST",
-        url,
-        payload,
-        token=token or "",
-        extra_headers=headers,
-        proxies=proxies,
-        server=server,
-    )
+    try:
+        return response.json()
+    except Exception:
+        return {
+            "code": -1,
+            "msg": f"JSON解析失败: {response.text[:300]}",
+        }
 
 
 # ====================== Token缓存管理 ======================
@@ -704,59 +509,86 @@ def save_token_cache(cache: Dict[str, Any]) -> None:
 def get_cached_token(server: str) -> str | None:
     cache = load_token_cache()
     data = cache.get(server)
-    if data and data.get("token") and data.get("expireTime"):
+    if data and data.get("token") and data.get("updateTime"):
         try:
-            expire = datetime.fromisoformat(data["expireTime"]).timestamp() * 1000
-            if time.time() * 1000 < expire - 3600 * 1000:
+            updated = datetime.fromisoformat(data["updateTime"]).timestamp()
+            if time.time() - updated < 24 * 3600:
                 print(f"✅ [缓存] 使用 {server} token")
                 return data["token"]
         except Exception as exc:
-            print(f"⚠️ [缓存] 过期时间解析异常: {exc}")
+            print(f"⚠️ [缓存] 时间解析异常: {exc}")
     return None
 
 
-def set_cached_token(server: str, token: str, expire_time: str) -> None:
+def set_cached_token(server: str, token: str, name: str) -> None:
     cache = load_token_cache()
-    cache[server] = {"token": token, "expireTime": expire_time, "updateTime": datetime.now().isoformat()}
+    cache[server] = {"token": token, "name": name, "updateTime": datetime.now().isoformat()}
     save_token_cache(cache)
 
 
-def login_with_cache(server: str, proxies: Dict[str, str] | None) -> Tuple[str | None, Dict[str, Any] | None]:
+def is_ok(resp: Dict[str, Any]) -> bool:
+    return resp.get("code") == 200 or resp.get("success") is True
+
+
+def msg_of(resp: Dict[str, Any]) -> str:
+    return resp.get("message") or resp.get("msg") or json_preview(resp, 220)
+
+
+def is_already_done(text: str) -> bool:
+    return bool(__import__("re").search(r"已签|已经签|签到过|重复|already", str(text or ""), __import__("re").IGNORECASE))
+
+
+def is_auth_error(text: str) -> bool:
+    return bool(__import__("re").search(r"登录|token|未授权|失效|过期|重新|401", str(text or ""), __import__("re").IGNORECASE))
+
+
+def query_points(server: str, token: str, proxies: Dict[str, str] | None, need_log: bool = True) -> Tuple[bool, str]:
+    """查积分是附带信息，端点 404/异常不该中断签到主流程"""
+    try:
+        resp = api_post(server, POINTS_URL, token, proxies, {})
+    except Exception as exc:
+        if need_log:
+            print(f"⚠️ [积分] 读取积分跳过: {exc}")
+        return False, "-"
+
+    if not is_ok(resp):
+        if need_log:
+            print(f"⚠️ [积分] 读取积分失败: {msg_of(resp)}")
+        return False, "-"
+
+    data = safe_data(resp)
+    points = data.get("pointsSum") or data.get("points") or data.get("total")
+    if points is None:
+        points = json_preview(data, 80)
+    if need_log:
+        print(f"💰 [积分] 当前积分: {points}")
+    return True, str(points)
+
+
+def login_with_cache(server: str, proxies: Dict[str, str] | None) -> Tuple[str | None, Dict[str, Any] | None, str]:
     """优先使用缓存 token（积分接口验证），失效自动 code 刷新"""
     cache_token = get_cached_token(server)
+    name = (load_token_cache().get(server) or {}).get("name", "")
     if cache_token:
         print("🔍 [缓存] 验证 token")
-        try:
-            points_resp = api_post(server, POINTS_URL, cache_token, proxies, {"appid": APPID})
-            if points_resp.get("code") == 0:
-                print("✅ [缓存] token 有效")
-                return cache_token, None
-        except Exception as exc:
-            print(f"⚠️ [缓存] 验证异常: {exc}")
+        ok, _ = query_points(server, cache_token, proxies, need_log=False)
+        if ok:
+            print("✅ [缓存] token 有效")
+            return cache_token, None, name
         print("⚠️ [缓存] token 已失效，重新登录")
 
-    code = get_code_with_retry(server)
+    code = get_code(server)
     if not code:
-        return None, None
+        return None, None, ""
 
     token, raw_login = login_by_code(server, code, proxies)
     if not token:
-        return None, raw_login
+        return None, raw_login, ""
 
-    expire_time = None
-    if raw_login and isinstance(raw_login, dict):
-        inner = raw_login.get("data")
-        if isinstance(inner, dict):
-            expire_time = inner.get("expireTime") or inner.get("expire_time")
-            expires_in = inner.get("expiresIn")
-            if not expire_time and isinstance(expires_in, (int, float)) and expires_in > 0:
-                expire_time = datetime.fromtimestamp(time.time() + expires_in).isoformat()
-    if not expire_time:
-        expire_time = datetime.fromtimestamp(time.time() + 24 * 3600).isoformat()
-    elif not isinstance(expire_time, str):
-        expire_time = datetime.fromtimestamp(expire_time / 1000).isoformat()
-    set_cached_token(server, token, expire_time)
-    return token, raw_login
+    inner = (raw_login or {}).get("data") or {}
+    name = inner.get("customerInfoCacheDto", {}).get("name", "") if isinstance(inner, dict) else ""
+    set_cached_token(server, token, name)
+    return token, raw_login, name
 
 
 def run_account(index: int, total: int, server: str) -> Dict[str, Any]:
@@ -766,8 +598,9 @@ def run_account(index: int, total: int, server: str) -> Dict[str, Any]:
         "proxyStatus": "未使用代理",
         "proxyIp": "-",
         "token": "-",
+        "name": "-",
         "signMsg": "-",
-        "points": "-",
+        "pointsMsg": "-",
         "error": "",
     }
 
@@ -783,40 +616,53 @@ def run_account(index: int, total: int, server: str) -> Dict[str, Any]:
     print(f"⏳ [延迟] 启动延迟 {delay}s")
     sleep(delay)
 
-    token, raw_login = login_with_cache(server, proxies)
+    token, raw_login, name = login_with_cache(server, proxies)
     if not token:
         result["error"] = f"登录失败: {json_preview(raw_login)}"
         return result
 
     result["token"] = mask(token)
+    if name:
+        result["name"] = name
+    print(f"👤 [会员] {name or '未知'}")
 
     try:
-        sign_resp = api_post(server, SIGN_URL, token, proxies, {
-            "activityId": ACTIVITY_ID,
-            "appid": APPID,
-        })
-        sign_code = sign_resp.get("code")
-        sign_msg = sign_resp.get("message") or sign_resp.get("msg") or ""
-        if sign_code == 0 or sign_code == 400041:
-            if sign_resp.get("status"):
-                result["signMsg"] = "签到成功"
-                print(f"✅ [签到] {result['signMsg']}")
+        ok_before, _ = query_points(server, token, proxies)
+
+        sign_resp = api_post(server, SIGN_URL, token, proxies, {})
+        if is_ok(sign_resp):
+            result["signMsg"] = "每日签到: 签到成功"
+            print(f"✅ [签到] {result['signMsg']}")
+        elif is_already_done(msg_of(sign_resp)):
+            result["signMsg"] = f"今日已签到（{msg_of(sign_resp)}）"
+            print(f"✅ [签到] {result['signMsg']}")
+        elif is_auth_error(msg_of(sign_resp)):
+            print("⚠️ [签到] 会话失效，重新登录后重试")
+            cache = load_token_cache()
+            cache.pop(server, None)
+            save_token_cache(cache)
+            token, raw_login, name = login_with_cache(server, proxies)
+            if not token:
+                result["error"] = "重试登录失败"
+                return result
+            result["token"] = mask(token)
+            sign_resp = api_post(server, SIGN_URL, token, proxies, {})
+            if is_ok(sign_resp):
+                result["signMsg"] = "每日签到: 签到成功"
             else:
-                result["signMsg"] = sign_msg or "今日已签到"
-                print(f"⚠️ [签到] {result['signMsg']}")
+                result["signMsg"] = msg_of(sign_resp)
+            print(f"🔁 [签到] {result['signMsg']}")
         else:
-            result["signMsg"] = sign_msg or "签到失败"
+            result["signMsg"] = msg_of(sign_resp)
             print(f"❌ [签到] {result['signMsg']}")
 
-        points_resp = api_post(server, POINTS_URL, token, proxies, {"appid": APPID})
-        if points_resp.get("code") != 0:
-            print(f"⚠️ [积分] 获取积分失败: {points_resp.get('message') or points_resp.get('msg') or json_preview(points_resp, 300)}")
-        total_points = safe_data(points_resp).get("totalPoints", 0)
+        ok_after, points = query_points(server, token, proxies)
+        if ok_before and ok_after:
+            result["pointsMsg"] = f"积分 {points}"
+        else:
+            result["pointsMsg"] = f"积分 {points if ok_after else '未知'}"
 
-        result["points"] = str(total_points)
-        print(f"💰 [积分] 当前共 {total_points} 积分")
-
-        result["success"] = True
+        result["success"] = "签到成功" in result["signMsg"] or "已签到" in result["signMsg"]
         return result
 
     except Exception as exc:
@@ -829,7 +675,7 @@ def build_notify(results: List[Dict[str, Any]]) -> str:
     success_count = sum(1 for item in results if item["success"])
     fail_count = len(results) - success_count
 
-    content = f"""🥤 沪上阿姨签到任务结果
+    content = f"""🚗 一汽丰田丰享汇四账号任务结果
 
 ━━━━━━━━━━━━━━━━━━━━
 🏁 总结：{success_count} 成功 / {fail_count} 失败
@@ -842,8 +688,13 @@ def build_notify(results: List[Dict[str, Any]]) -> str:
 
         content += f"""
 🧩 账号 {idx}
+🌍 来源：{res["server"]}
+🌐 代理：{res["proxyStatus"]}
+📡 出口IP：{res["proxyIp"]}
+🔐 Token：{res["token"]}
+👤 会员：{res["name"]}
 📝 签到：{res["signMsg"]}
-💰 积分：{res["points"]}
+💰 积分：{res["pointsMsg"]}
 {icon} 结果：{"成功" if res["success"] else "失败"}
 """
 
@@ -872,8 +723,9 @@ def main() -> None:
                 "proxyStatus": "-",
                 "proxyIp": "-",
                 "token": "-",
+                "name": "-",
                 "signMsg": "-",
-                "points": "-",
+                "pointsMsg": "-",
                 "error": traceback.format_exc().strip(),
             })
 
@@ -886,13 +738,13 @@ def main() -> None:
 
     print()
     print("╔" + "═" * 50 + "╗")
-    print("║ 🏁 沪上阿姨签到任务执行完成               ║")
+    print("║ 🏁 一汽丰田丰享汇任务执行完成               ║")
     print(f"║ ✅ 成功: {success_count:<39}║")
     print(f"║ ❌ 失败: {fail_count:<39}║")
     print(f"║ 🕒 结束时间: {now_text():<32}║")
     print("╚" + "═" * 50 + "╝")
 
-    send_pushplus("🥤 沪上阿姨签到任务完成", build_notify(results))
+    send_pushplus("🚗 一汽丰田丰享汇四账号任务完成", build_notify(results))
 
 
 if __name__ == "__main__":

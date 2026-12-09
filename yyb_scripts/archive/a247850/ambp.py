@@ -13,34 +13,31 @@ QYWX_TOKEN = __import__("os").getenv("QYWX_TOKEN", "")  # 企业微信机器人 
 
 
 """
-name: 喜茶
-cron: 44 7 * * *
-喜茶小程序动态 code 版
+安慕希小程序（数字伊利 msmarket）签到动态 code 版
 
 功能：
-  1. 本地 code 服务获取微信 code
-  2. 登录接口使用 code 换 authorization token（推断接口）
-  3. 每日签到任务（/award/114）
-  4. 查询会员积分（/member usableScore）
-  5. PushPlus 推送
-  6. 品赞代理，业务请求优先代理，失败直连兜底
+  1. 四端口本地服务获取微信 code
+  2. /auth/account/login 使用 code 换 token（同平台活力伊利脚本验证）
+  3. 获取用户信息（昵称、手机号）
+  4. 查询签到状态，未签到则自动签到
+  5. 查询积分
+  6. PushPlus / 企业微信推送
+  7. 品赞代理，业务请求优先代理，失败直连兜底
 
 环境变量：
   PLUSPLUS_TOKEN    PushPlus token，可选
   QYWX_TOKEN        企业微信机器人 Webhook key，可选（机器人地址 ?key= 后面的值）
   PROXY_API         品赞代理提取 API，可选
   PROXY_TYPE        http / socks5，默认 http
-  CODE_SERVER       覆盖本地 code 服务地址，可选
 
 依赖：
   pip install requests
   socks5 代理需：
   pip install requests[socks]
 
-⚠️ 登录接口为推断，未经真机验证，失败请抓包核对
-   （源脚本为抓包 authorization Bearer token 型，仅含 /award/114 与 /member 两个接口）
+⚠️ 源脚本为抓包 access-token 型，登录接口参考同平台活力伊利实现，
+   未经本应用真机验证，失败请抓包核对。
 """
-
 
 import json
 import os
@@ -54,88 +51,13 @@ from urllib.parse import quote
 import requests
 
 
-
-# ============================================================
-# token 双层缓存：文件(主) + 青龙环境变量(镜像)
-#   文件最快优先；镜像兜底（容器重建后文件丢失时）；
-#   只有 YYB 取码+登录成功后才写；任何失败都不动缓存。
-# 依赖面板变量 QL_OPENAPI_ID / QL_OPENAPI_SECRET（缺省则镜像停用）
-# ============================================================
-_QLAPI = (os.getenv("QL_API_BASE") or "http://127.0.0.1:5700").rstrip("/")
-_QLID = (os.getenv("QL_OPENAPI_ID") or "").strip()
-_QLSEC = (os.getenv("QL_OPENAPI_SECRET") or "").strip()
-_CACHE_ENV = os.getenv("QL_TOKEN_CACHE_ENV") or "QL_CODE_TOKENS"
-
-
-def _ql_bearer():
-    if not _QLID or not _QLSEC:
-        return None
-    try:
-        r = requests.get("%s/open/auth/token?client_id=%s&client_secret=%s"
-                         % (_QLAPI, _QLID, _QLSEC), timeout=8)
-        d = r.json()
-        if d.get("code") == 200:
-            return d["data"]["token"]
-    except Exception:
-        pass
-    return None
-
-
-def _env_cache_load():
-    tk = _ql_bearer()
-    if not tk:
-        return None
-    try:
-        r = requests.get("%s/open/envs?searchValue=%s" % (_QLAPI, _CACHE_ENV),
-                         headers={"Authorization": "Bearer " + tk}, timeout=8)
-        for e in r.json().get("data") or []:
-            if e.get("name") == _CACHE_ENV:
-                raw = (e.get("value") or "").strip()
-                if raw:
-                    d = json.loads(raw)
-                    if isinstance(d, dict):
-                        return d
-                break
-    except Exception:
-        pass
-    return None
-
-
-def _env_cache_save(cache: dict) -> bool:
-    tk = _ql_bearer()
-    if not tk:
-        return False
-    try:
-        r = requests.get("%s/open/envs?searchValue=%s" % (_QLAPI, _CACHE_ENV),
-                         headers={"Authorization": "Bearer " + tk}, timeout=8)
-        eid = None
-        for e in r.json().get("data") or []:
-            if e.get("name") == _CACHE_ENV:
-                eid = e.get("id"); break
-        body = json.dumps(cache, ensure_ascii=False)
-        if eid:
-            req = requests.put(_QLAPI + "/open/envs", timeout=10,
-                               json=[{"id": eid, "name": _CACHE_ENV, "value": body}],
-                               headers={"Authorization": "Bearer " + tk})
-        else:
-            req = requests.post(_QLAPI + "/open/envs", timeout=10,
-                                json=[{"name": _CACHE_ENV, "value": body}],
-                                headers={"Authorization": "Bearer " + tk})
-        return req.json().get("code") == 200
-    except Exception:
-        return False
-
-
-
-APP_NAME = "喜茶小程序"
-APPID = "wx696a42df4f2456d3"
+APP_NAME = "安慕希小程序"
+APPID = "wxf2a6206f7e2fd712"
 
 SERVERS = [
-    (os.getenv("YYB_BASE") or "").strip().rstrip("/"),
+    "127.0.0.1:8088",
 ]
 
-# --- 适配补丁：原脚本硬编码作者内网地址 127.0.0.1:8088，改为读 YYB_BASE ---
-# 保留 CODE_SERVER 作为显式覆盖（一般不用设）
 if os.getenv("CODE_SERVER"):
     SERVERS = [os.getenv("CODE_SERVER")]
 
@@ -149,20 +71,23 @@ PROXY_FETCH_INTERVAL = 3
 ENABLE_DIRECT_FALLBACK = True
 REQUEST_TIMEOUT = 30
 
-BASE_URL = "https://vip.heytea.com/api/service-member/vip/task"
-LOGIN_URL = f"{BASE_URL}/login"  # ⚠️ 推断接口
-SIGN_URL = f"{BASE_URL}/award/114"
-MEMBER_URL = f"{BASE_URL}/member"
+API_BASE = "https://msmarket.msx.digitalyili.com/gateway/api"
+LOGIN_URL = f"{API_BASE}/auth/account/login"
+USER_INFO_URL = f"{API_BASE}/auth/account/user/info"
+SIGN_STATUS_URL = f"{API_BASE}/member/sign/status"
+SIGN_IN_URL = f"{API_BASE}/member/daily/sign"
+POINTS_URL = f"{API_BASE}/member/point"
 CACHE_DIR = os.environ.get("CODE_CACHE_DIR", os.path.join(os.path.expanduser("~"), "Documents", "写代码"))
 
 os.makedirs(CACHE_DIR, exist_ok=True)
 
-COOKIE_FILE = os.path.join(CACHE_DIR, "xichacookie.json")
+COOKIE_FILE = os.path.join(CACHE_DIR, "amxcookie.json")
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/116.0.0.0 Safari/537.36 "
+    "(KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36 "
     "MicroMessenger/7.0.20.1781(0x6700143B) NetType/WIFI "
-    "MiniProgramEnv/Windows WindowsWechat/WMPF WindowsWechat(0x6309092b) XWEB/9079"
+    "MiniProgramEnv/Windows WindowsWechat/WMPF WindowsWechat(0x63090a13) "
+    "UnifiedPCWindowsWechat(0xf2541923) XWEB/19823"
 )
 
 
@@ -203,7 +128,7 @@ def safe_data(resp: Dict[str, Any]) -> Dict[str, Any]:
 def log_title() -> None:
     print()
     print("╔" + "═" * 50 + "╗")
-    print("║ 🧋 喜茶小程序动态 code 版                     ║")
+    print("║ 🥛 安慕希小程序签到动态 code 版               ║")
     print(f"║ 🕒 启动时间: {now_text():<32}║")
     print(f"║ 🔢 账号数量: {len(SERVERS):<34}║")
     print("╚" + "═" * 50 + "╝")
@@ -418,7 +343,7 @@ def get_code(server: str) -> str | None:
     """从 YYB Go 取微信 code
 
     必需环境变量：
-      YYB_BASE  YYB 服务地址，例如 http://192.168.31.102:6712
+      YYB_BASE  YYB 服务地址，例如 http://127.0.0.1:8000
       YYB_REF   YYB 账号 ID
     可选：
       YYB_TOKEN  YYB 协议令牌（服务端开启鉴权时填写）
@@ -460,153 +385,69 @@ def get_code(server: str) -> str | None:
     except Exception as exc:
         print(f"❌ [授权] YYB 取码异常: {exc}")
         return None
-# ============================================================
-# YYB 取码重试（本脚本自带，不依赖共享模块）
-# 青龙按文件路径执行脚本，import 同目录模块不可靠，故内联。
-# ============================================================
-YYB_RETRY_TIMES = int(os.getenv("YYB_RETRY_TIMES", "3") or 3)
-YYB_RETRY_BASE = float(os.getenv("YYB_RETRY_BASE", "3") or 3)
-
-
-def _yyb_pending_file() -> str:
-    """记录"今天没取到码"的站位，下一轮优先重试。"""
-    d = os.getenv("YYB_PENDING_DIR", "").strip()
-    if not d:
-        d = os.path.join(os.path.expanduser("~"), ".yyb_pending")
-    try:
-        os.makedirs(d, exist_ok=True)
-    except Exception:
-        return ""
-    return os.path.join(d, "code_pending.txt")
-
-
-def _yyb_mark_pending(name: str, reason: str) -> None:
-    p = _yyb_pending_file()
-    if not p:
-        return
-    try:
-        with open(p, "a", encoding="utf-8") as f:
-            f.write("%s\t%s\t%s\n" % (name, datetime.now().isoformat(), reason[:120]))
-        print(f"📝 [重试] 已记入待重试队列: {p}")
-    except Exception:
-        pass
-
-
-def _yyb_clear_pending(name: str) -> None:
-    p = _yyb_pending_file()
-    if not p or not os.path.exists(p):
-        return
-    try:
-        keep = []
-        with open(p, encoding="utf-8") as f:
-            for line in f:
-                if not line.startswith(name + "\t"):
-                    keep.append(line)
-        with open(p, "w", encoding="utf-8") as f:
-            f.writelines(keep)
-    except Exception:
-        pass
-
-
-def get_code_with_retry(server: str) -> str | None:
-    """带指数退避的取码。
-
-    取码失败（429 频控 / 502 / 超时）时不再直接放弃：
-      - 按 YYB_RETRY_BASE 递增等待后重试 YYB_RETRY_TIMES 次
-      - 仍失败则记入 pending，下次运行优先重试
-    注意：不对 429 做激进重试（会加重频控），等待时间随次数放大。
-    """
-    wait = YYB_RETRY_BASE
-    for attempt in range(1, YYB_RETRY_TIMES + 1):
-        code = get_code(server)
-        if code:
-            _yyb_clear_pending(APP_NAME)
-            return code
-        if attempt >= YYB_RETRY_TIMES:
-            break
-        print(f"⏳ [重试] 取码失败，{wait:.0f}s 后第 {attempt}/{YYB_RETRY_TIMES - 1} 次重试")
-        time.sleep(wait)
-        wait *= 3
-
-    print(f"❌ [重试] {YYB_RETRY_TIMES} 次仍未取到 code")
-    _yyb_mark_pending(APP_NAME, "get_code exhausted")
-    return None
 
 
 def common_headers(token: str | None = None) -> Dict[str, str]:
     headers = {
-        "x-version": "5.1.30",
-        "accept-encoding": "Gzip",
-        "accept-language": "zh-CN",
-        "client": "1",
-        "x-client": "weapp",
-        "x-region-id": "10",
-        "current-page": "/pages/member/mission_center/index",
-        "client-version": "2.236.0.p1",
         "User-Agent": USER_AGENT,
         "Content-Type": "application/json",
-        "region": "1",
-        "Accept": "application/prs.heytea.v1+json",
+        "Accept": "*/*",
         "xweb_xhr": "1",
-        "gmt-zone": "+08:00",
-        "version": "5.1.30",
-        "Sec-Fetch-Site": "cross-site",
-        "Sec-Fetch-Mode": "cors",
-        "Sec-Fetch-Dest": "empty",
-        "Referer": f"https://servicewechat.com/{APPID}/1012/page-frame.html",
+        "scene": "1145",
+        "oms": "old",
+        "Referer": f"https://servicewechat.com/{APPID}/780/page-frame.html",
     }
     if token:
-        headers["authorization"] = token
+        headers["access-token"] = token
     return headers
 
 
 def extract_token(data: Any) -> str | None:
-    """从登录响应中提取 authorization token（自动补 Bearer 前缀，与抓包形态一致）"""
     if not isinstance(data, dict):
         return None
 
     candidates = [
-        data.get("authorization"),
-        data.get("Authorization"),
         data.get("token"),
         data.get("accessToken"),
         data.get("access_token"),
+        data.get("jwt"),
     ]
 
     inner = data.get("data")
     if isinstance(inner, dict):
         candidates.extend([
-            inner.get("authorization"),
             inner.get("token"),
             inner.get("accessToken"),
             inner.get("access_token"),
+            inner.get("jwt"),
         ])
 
-        user = inner.get("user") or inner.get("userMain")
+        user = inner.get("user")
         if isinstance(user, dict):
             candidates.extend([
-                user.get("authorization"),
                 user.get("token"),
+                user.get("accessToken"),
+                user.get("access_token"),
+                user.get("jwt"),
             ])
 
     for item in candidates:
         if item and item != "null":
-            token = str(item)
-            if not token.lower().startswith("bearer"):
-                token = f"Bearer {token}"
-            return token
+            return str(item)
 
     return None
 
 
 def login_by_code(server: str, code: str, proxies: Dict[str, str] | None) -> Tuple[str | None, Dict[str, Any] | None]:
     try:
-        print("🔐 [登录] 使用 code 换 token（推断接口）")
+        print("🔐 [登录] 使用 code 换 token")
         response = request_with_proxy(
             "POST",
             LOGIN_URL,
             headers=common_headers(),
-            json={"code": code},
+            json={
+                "jsCode": code,
+            },
             proxies=proxies,
             server=server,
         )
@@ -615,6 +456,10 @@ def login_by_code(server: str, code: str, proxies: Dict[str, str] | None) -> Tup
             data = response.json()
         except Exception:
             data = {"raw": response.text[:800]}
+
+        if not (data.get("status") is True or data.get("success") is True):
+            print(f"❌ [登录] 接口返回失败: {json_preview(data)}")
+            return None, data
 
         token = extract_token(data)
         if token:
@@ -628,7 +473,7 @@ def login_by_code(server: str, code: str, proxies: Dict[str, str] | None) -> Tup
         return None, None
 
 
-def api_get(server: str, url: str, token: str, proxies: Dict[str, str] | None) -> Dict[str, Any]:
+def api_get(server: str, url: str, token: str | None, proxies: Dict[str, str] | None) -> Dict[str, Any]:
     response = request_with_proxy(
         "GET",
         url,
@@ -640,12 +485,12 @@ def api_get(server: str, url: str, token: str, proxies: Dict[str, str] | None) -
         return response.json()
     except Exception:
         return {
-            "code": -1,
-            "msg": f"JSON解析失败: {response.text[:300]}",
+            "status": False,
+            "error": f"JSON解析失败: {response.text[:300]}",
         }
 
 
-def api_post(server: str, url: str, token: str, proxies: Dict[str, str] | None, payload: Dict[str, Any]) -> Dict[str, Any]:
+def api_post(server: str, url: str, token: str | None, proxies: Dict[str, str] | None, payload: Dict[str, Any]) -> Dict[str, Any]:
     response = request_with_proxy(
         "POST",
         url,
@@ -658,54 +503,29 @@ def api_post(server: str, url: str, token: str, proxies: Dict[str, str] | None, 
         return response.json()
     except Exception:
         return {
-            "code": -1,
-            "msg": f"JSON解析失败: {response.text[:300]}",
+            "status": False,
+            "error": f"JSON解析失败: {response.text[:300]}",
         }
 
 
 # ====================== Token缓存管理 ======================
 def load_token_cache() -> Dict[str, Any]:
-    """双层读取：文件缓存(主) + 环境变量镜像(兜底)。镜像有而文件缺的条目回补。"""
-    file_cache: Dict[str, Any] = {}
     try:
         if os.path.exists(COOKIE_FILE):
             with open(COOKIE_FILE, "r", encoding="utf-8") as f:
-                d = json.load(f)
-                if isinstance(d, dict):
-                    file_cache = d
+                return json.load(f)
     except Exception as exc:
-        print(f"⚠️ [缓存] 文件读取失败: {exc}")
-    mirror = _env_cache_load()
-    merged = dict(file_cache)
-    if mirror:
-        back = {k: v for k, v in mirror.items() if k not in merged}
-        if back:
-            merged.update(back)
-            print(f"✅ [缓存] 从环境变量镜像回补 {len(back)} 条")
-            try:
-                os.makedirs(os.path.dirname(COOKIE_FILE), exist_ok=True)
-                with open(COOKIE_FILE, "w", encoding="utf-8") as f:
-                    json.dump(merged, f, ensure_ascii=False, indent=2)
-            except Exception:
-                pass
-    return merged
-
+        print(f"⚠️ [缓存] 读取失败: {exc}")
+    return {}
 
 
 def save_token_cache(cache: Dict[str, Any]) -> None:
-    """双层写入：文件先写，镜像后写；镜像失败不影响文件层。"""
     try:
         with open(COOKIE_FILE, "w", encoding="utf-8") as f:
             json.dump(cache, f, ensure_ascii=False, indent=2)
-        print("✅ [缓存] Token保存成功（文件）")
+        print("✅ [缓存] Token保存成功")
     except Exception as exc:
-        print(f"❌ [缓存] 文件保存失败: {exc}")
-        return
-    if _env_cache_save(cache):
-        print("✅ [缓存] Token镜像到环境变量")
-    else:
-        print("⚠️ [缓存] 环境变量镜像跳过（未配置 QL_OPENAPI_* 或失败）")
-
+        print(f"❌ [缓存] 保存失败: {exc}")
 
 
 def get_cached_token(server: str) -> str | None:
@@ -729,20 +549,20 @@ def set_cached_token(server: str, token: str, expire_time: str) -> None:
 
 
 def login_with_cache(server: str, proxies: Dict[str, str] | None) -> Tuple[str | None, Dict[str, Any] | None]:
-    """优先使用缓存 token（会员信息接口验证），失效自动 code 刷新"""
+    """优先使用缓存 token（用户信息接口验证），失效自动 code 刷新"""
     cache_token = get_cached_token(server)
     if cache_token:
         print("🔍 [缓存] 验证 token")
         try:
-            member_resp = api_get(server, MEMBER_URL, cache_token, proxies)
-            if isinstance(member_resp.get("data"), dict) and member_resp.get("data"):
+            info_resp = api_get(server, USER_INFO_URL, cache_token, proxies)
+            if info_resp.get("status") is True:
                 print("✅ [缓存] token 有效")
                 return cache_token, None
         except Exception as exc:
             print(f"⚠️ [缓存] 验证异常: {exc}")
         print("⚠️ [缓存] token 已失效，重新登录")
 
-    code = get_code_with_retry(server)
+    code = get_code(server)
     if not code:
         return None, None
 
@@ -766,31 +586,6 @@ def login_with_cache(server: str, proxies: Dict[str, str] | None) -> Tuple[str |
     return token, raw_login
 
 
-def daily_sign(server: str, token: str, proxies: Dict[str, str] | None) -> str:
-    """每日签到任务：POST /award/114（源脚本直接打印签到响应）"""
-    resp = api_post(server, SIGN_URL, token, proxies, {})
-    if resp.get("message") or resp.get("msg"):
-        message = resp.get("message") or resp.get("msg")
-    elif resp.get("data"):
-        message = json_preview(resp.get("data"), 200)
-    else:
-        message = json_preview(resp, 200)
-    print(f"📝 [签到] 任务响应: {message}")
-    return str(message)
-
-
-def query_points(server: str, token: str, proxies: Dict[str, str] | None) -> str:
-    """查询会员积分：GET /member data.usableScore"""
-    resp = api_get(server, MEMBER_URL, token, proxies)
-    usable_score = safe_data(resp).get("usableScore")
-    if usable_score is None:
-        print(f"⚠️ [积分] 获取积分失败: {json_preview(resp, 300)}")
-        return "-"
-
-    print(f"⭐ [积分] 拥有积分: {usable_score}")
-    return str(usable_score)
-
-
 def run_account(index: int, total: int, server: str) -> Dict[str, Any]:
     result = {
         "server": server,
@@ -798,6 +593,7 @@ def run_account(index: int, total: int, server: str) -> Dict[str, Any]:
         "proxyStatus": "未使用代理",
         "proxyIp": "-",
         "token": "-",
+        "user": "-",
         "signMsg": "-",
         "points": "-",
         "error": "",
@@ -823,12 +619,44 @@ def run_account(index: int, total: int, server: str) -> Dict[str, Any]:
     result["token"] = mask(token)
 
     try:
-        print("📝 [签到] 开始签到")
-        result["signMsg"] = daily_sign(server, token, proxies)
+        info_resp = api_get(server, USER_INFO_URL, token, proxies)
+        if info_resp.get("status") is True:
+            info_data = safe_data(info_resp)
+            nickname = info_data.get("nickName") or "-"
+            mobile = str(info_data.get("mobile") or "-")
+            result["user"] = f"{nickname}({mobile})"
+            print(f"👤 [用户] {nickname}({mobile})")
+        else:
+            print(f"⚠️ [用户] 获取用户信息失败: {info_resp.get('error') or json_preview(info_resp, 300)}")
 
-        sleep(5)  # 源脚本每次请求后等待 5s
+        sleep(random.uniform(1.5, 2.3))
 
-        result["points"] = query_points(server, token, proxies)
+        status_resp = api_get(server, SIGN_STATUS_URL, token, proxies)
+        if status_resp.get("status") is True and safe_data(status_resp).get("signed"):
+            result["signMsg"] = "今日已签到"
+            print(f"✅ [签到] {result['signMsg']}")
+        elif status_resp.get("status") is True:
+            sleep(random.uniform(1.5, 2.3))
+            sign_resp = api_post(server, SIGN_IN_URL, token, proxies, {})
+            if sign_resp.get("status") is True:
+                bonus_point = (safe_data(sign_resp).get("dailySign") or {}).get("bonusPoint")
+                result["signMsg"] = f"签到成功，积分+{bonus_point if bonus_point is not None else '未知'}"
+                print(f"✅ [签到] {result['signMsg']}")
+            else:
+                result["signMsg"] = f"签到失败: {sign_resp.get('error') or json_preview(sign_resp, 300)}"
+                print(f"❌ [签到] {result['signMsg']}")
+        else:
+            print(f"⚠️ [签到] 获取签到状态失败: {status_resp.get('error') or json_preview(status_resp, 300)}")
+
+        sleep(random.uniform(1.5, 2.3))
+
+        points_resp = api_get(server, POINTS_URL, token, proxies)
+        if points_resp.get("status") is True:
+            points_value = points_resp.get("data")
+            result["points"] = str(points_value) if points_value is not None else "-"
+            print(f"💰 [积分] 当前积分: {result['points']}")
+        else:
+            print(f"⚠️ [积分] 获取积分失败: {points_resp.get('error') or json_preview(points_resp, 300)}")
 
         result["success"] = True
         return result
@@ -843,7 +671,7 @@ def build_notify(results: List[Dict[str, Any]]) -> str:
     success_count = sum(1 for item in results if item["success"])
     fail_count = len(results) - success_count
 
-    content = f"""🧋 喜茶任务结果
+    content = f"""🥛 安慕希小程序任务结果
 
 ━━━━━━━━━━━━━━━━━━━━
 🏁 总结：{success_count} 成功 / {fail_count} 失败
@@ -856,8 +684,9 @@ def build_notify(results: List[Dict[str, Any]]) -> str:
 
         content += f"""
 🧩 账号 {idx}
+👤 用户：{res["user"]}
 📝 签到：{res["signMsg"]}
-⭐ 积分：{res["points"]}
+💰 积分：{res["points"]}
 {icon} 结果：{"成功" if res["success"] else "失败"}
 """
 
@@ -886,6 +715,7 @@ def main() -> None:
                 "proxyStatus": "-",
                 "proxyIp": "-",
                 "token": "-",
+                "user": "-",
                 "signMsg": "-",
                 "points": "-",
                 "error": traceback.format_exc().strip(),
@@ -900,13 +730,13 @@ def main() -> None:
 
     print()
     print("╔" + "═" * 50 + "╗")
-    print("║ 🏁 喜茶任务执行完成                          ║")
+    print("║ 🏁 安慕希任务执行完成                        ║")
     print(f"║ ✅ 成功: {success_count:<39}║")
     print(f"║ ❌ 失败: {fail_count:<39}║")
     print(f"║ 🕒 结束时间: {now_text():<32}║")
     print("╚" + "═" * 50 + "╝")
 
-    send_pushplus("🧋 喜茶任务完成", build_notify(results))
+    send_pushplus("🥛 安慕希小程序任务完成", build_notify(results))
 
 
 if __name__ == "__main__":
