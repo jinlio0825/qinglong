@@ -1,6 +1,20 @@
-# code_scripts — 微信 code 站（YYB 取码）
+# yyb_scripts — 微信小程序签到（YYB 取码 / 抓包 token 注入）
 
-47 个需微信 code 的站点。取码链路：脚本 → YYB Go `/wxapp/getCode`。
+微信小程序类签到脚本，两种认证方式：
+
+1. **YYB 取码**（多数）：脚本 → YYB Go `/wxapp/getCode` → code 换登录态
+2. **抓包 token 注入**（服务端走官方 code2session 的站）：YYB code 无效，用面板环境变量注入抓包 token
+
+token 注入型站点与变量：
+
+| 站 | 环境变量 | token 来源 |
+|---|---|---|
+| 雪花/华润文体荟 | XUEHUA_WEBTOKEN | 小程序抓包 webToken |
+| 薇诺娜 | WN_ZG_USER_TOKEN | 小程序抓包 zgUserToken |
+| 麦富迪 | MF_MYFOODIE_TOKEN | 小程序抓包 token |
+| 沪上阿姨 | HSAY_QM_TOKEN | 小程序抓包 qm-user-token |
+| 益禾堂 | YHTEA_QM_TOKEN | 小程序抓包 qm-user-token |
+| 富士 instax | INSTAX_TOKEN | 小程序抓包 token |
 
 ## 必需环境变量
 
@@ -15,7 +29,7 @@ YYB_TOKEN = <协议令牌>                # YYB 开启鉴权时
 ## 目录结构
 
 ```
-code_scripts/
+yyb_scripts/
 ├── *.py           已整理的脚本，启用前核对活动状态和最新日志
 └── pending/       待测或有已知问题，不建议自动启用
 ```
