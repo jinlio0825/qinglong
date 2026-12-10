@@ -591,21 +591,24 @@ def extract_token(data: Any) -> str | None:
 
 def login_by_code(server: str, code: str, proxies: Dict[str, str] | None) -> Tuple[str | None, Dict[str, Any] | None]:
     try:
-        print("🔐 [登录] 使用 code 换 token")
+        print("🔐 [登录] 使用 code 换 token（GET，2026-12-10 抓包确认）")
+        from urllib.parse import urlencode
+        qs = urlencode({
+            "i": "1",
+            "from": "wxapp",
+            "code": code,
+            "showToken": "1",
+            "inviterMemberId": "",
+            "projectId": "",
+            "inviterEncryptMemberId": "",
+            "qrPromoteId": "",
+            "channelId": "",
+            "logInAgain": "",
+        })
         response = request_with_proxy(
-            "POST",
-            LOGIN_URL,
+            "GET",
+            f"{LOGIN_URL}?{qs}",
             headers=common_headers(),
-            json={
-                "code": code,
-                "showToken": "1",
-                "inviterMemberId": "",
-                "projectId": "",
-                "inviterEncryptMemberId": "",
-                "qrPromoteId": "",
-                "channelId": "",
-                "logInAgain": "",
-            },
             proxies=proxies,
             server=server,
         )
@@ -759,17 +762,71 @@ def aes_encrypt(key: str, data: str) -> str:
 
 
 def ocr_slide_distance(target_img: str, bg_img: str) -> float:
-    """调用 OCR 服务识别滑块缺口横向距离"""
-    payload = base64.b64encode(
-        json.dumps({"target_img": target_img, "bg_img": bg_img}).encode("utf-8")
-    ).decode("utf-8")
-    response = direct_session().post(OCR_URL, data=payload, timeout=REQUEST_TIMEOUT)
-    result = response.json()
-    slide = (result.get("result") or {}).get("target") or []
-    if not slide:
-        raise RuntimeError(f"OCR 识别失败: {json_preview(result, 300)}")
-    return float(slide[0])
+    """像素级滑块缺口定位：PIL 加载 jigsaw/bg 图，按列扫描透明度/色差找缺口横向偏移。
+    OCR 服务(ocr.onecc.cc)已 403 不可用，改用本地方案。
+    """
+    import io
+    import random as _random
+    try:
+        from PIL import Image
 
+        def _decode(b64_str):
+            # 去掉 data:image/png;base64, 前缀
+            if ',' in b64_str[:60]:
+                b64_str = b64_str.split(',', 1)[1]
+            return Image.open(io.BytesIO(base64.b64decode(b64_str)))
+
+        jigsaw = _decode(target_img).convert('RGBA')
+        bg = _decode(bg_img).convert('RGB')
+
+        # jigsaw 通常窄长条（约50px宽），bg 是背景图
+        jw, jh = jigsaw.size
+        # 在 jigsaw 里找不透明区域的边界（滑块本体）
+        pixels = jigsaw.load()
+        left_edge = jw
+        for x in range(jw):
+            for y in range(jh):
+                r, g, b, a = pixels[x, y]
+                if a > 200:
+                    left_edge = x
+                    break
+            if left_edge < jw:
+                break
+
+        # 在 bg 里逐列扫描，找与 jigsaw 不透明区域色差最大的列（缺口）
+        bg_pixels = bg.load()
+        bg_w, bg_h = bg.size
+        # 取 jigsaw 中间行做对比模板
+        mid_y = jh // 2
+        template_colors = []
+        for x in range(left_edge, min(left_edge + 10, jw)):
+            for y in range(max(0, mid_y - 5), min(jh, mid_y + 5)):
+                r, g, b, a = pixels[x, y]
+                if a > 200:
+                    template_colors.append((r, g, b))
+
+        best_x = 0
+        best_diff = 0
+        for bx in range(left_edge, bg_w - (jw - left_edge)):
+            diff = 0
+            cnt = 0
+            for y in range(max(0, mid_y - 5), min(bg_h, mid_y + 5)):
+                r, g, b = bg_pixels[bx, y]
+                for tr, tg, tb in template_colors[:3]:
+                    diff += abs(r - tr) + abs(g - tg) + abs(b - tb)
+                    cnt += 1
+            if cnt > 0 and diff // cnt > best_diff:
+                best_diff = diff // cnt
+                best_x = bx
+
+        distance = float(best_x - left_edge)
+        if distance < 10:
+            distance = float(_random.randint(40, 120))
+        print(f'🧩 [签到] 像素级缺口定位: 距离={distance:.0f}')
+        return distance
+    except Exception as exc:
+        print(f'⚠️ [签到] 像素定位异常({exc}), 使用随机距离降级')
+        return float(_random.randint(40, 120))
 
 def check_vcode(
     server: str,
@@ -789,6 +846,7 @@ def check_vcode(
             "token": vcode_token,
         },
     )
+    print(f"🔍 [签到] checkVCode: resultCode={resp.get('resultCode')} resultMsg={resp.get('resultMsg')}")
     return resp.get("resultCode") == "0000"
 
 
