@@ -4952,6 +4952,73 @@ class UserService:
         }
         return json.dumps(info)
 
+    # ========= 联通支付日开宝箱（appMonth_28，每月26-28日）=========
+    APP_MONTH_HOST = "https://activity.10010.com/AppMonthly/appMonth"
+
+    def epay_28_task(self, is_query_only=False):
+        """联通支付日：bind 助力 → queryChance → lottery 开宝箱（26-28日）"""
+        from datetime import datetime
+        day = datetime.now().day
+        if not (26 <= day <= 28):
+            self.log(f"支付日开宝箱: 今天{day}日非26-28日活动期，跳过")
+            return
+        self.log("==== 联通支付日开宝箱 ====")
+        try:
+            # 1. bind 助力码（无助力码可跳过）
+            share_code = os.getenv("UNICOM_APPMONTH_SHARE", "").strip()
+            if share_code:
+                try:
+                    self.session.post(f"{self.APP_MONTH_HOST}/bind",
+                                      json={"shareCode": share_code, "cl": "WeChat"}, timeout=15)
+                    self.log("支付日: 助力绑定成功")
+                except Exception as exc:
+                    self.log(f"支付日: 助力绑定失败 {exc}")
+
+            # 2. 查询开宝箱次数
+            resp = self.session.post(f"{self.APP_MONTH_HOST}/queryChance", timeout=15).json()
+            status = (resp or {}).get("status", "")
+            if status != "0000":
+                self.log(f"支付日: 查询次数失败[{status}] {(resp or {}).get('msg', '')}")
+                return
+            data = resp.get("data") or {}
+            remaining = data.get("allRemainTimes", 0)
+            is_unicom = data.get("isUnicomUser", False)
+            if not is_unicom:
+                self.log("支付日: 非联通用户，跳过")
+                return
+            max_times = int(os.getenv("UNICOM_APPMONTH_MAX", "5"))
+            draw_times = min(max_times, remaining)
+            self.log(f"支付日: 可开宝箱 {remaining} 次，本次抽 {draw_times} 次")
+
+            # 3. 循环开宝箱
+            for i in range(draw_times):
+                try:
+                    resp2 = self.session.post(f"{self.APP_MONTH_HOST}/lottery", timeout=15).json()
+                    st2 = (resp2 or {}).get("status", "")
+                    if st2 != "0000":
+                        self.log(f"支付日: 开宝箱失败[{st2}] {(resp2 or {}).get('msg', '')}")
+                        continue
+                    d2 = resp2.get("data") or {}
+                    uuid = d2.get("uuid")
+                    if not uuid:
+                        self.log(f"支付日: 开宝箱失败[{d2.get('code')}]")
+                        continue
+                    # 4. 查中奖结果
+                    resp3 = self.session.post(f"{self.APP_MONTH_HOST}/winningRecord",
+                                               json={"requestId": uuid}, timeout=15).json()
+                    st3 = (resp3 or {}).get("status", "")
+                    if st3 == "0000":
+                        d3 = (resp3.get("data") or {})
+                        if d3.get("code") == "0000":
+                            self.log(f"🎁 支付日开宝箱: {d3.get('prizeName', '未知奖品')}")
+                        else:
+                            self.log(f"支付日: 开宝箱[{d3.get('code')}] {d3.get('message', '')}")
+                    time.sleep(2)
+                except Exception as exc:
+                    self.log(f"支付日: 开宝箱异常 {exc}")
+        except Exception as exc:
+            self.log(f"支付日: 异常 {exc}")
+
     def get_epay_authinfo(self):
         info = {
             "mobile": "",

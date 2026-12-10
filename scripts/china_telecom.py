@@ -1577,9 +1577,11 @@ def mod_aiyinyue():
                 if '"code":"0000"' in final_text:
                     active_token = check_and_update_token(res_final, active_token)
                     active_token = run_lottery(session, global_crypto, active_token, mobile)
+                    active_token = redeem_score(session, global_crypto, active_token, mobile)
             else:
                 print("✅ 任务提交成功！")
                 active_token = run_lottery(session, global_crypto, active_token, mobile)
+                active_token = redeem_score(session, global_crypto, active_token, mobile)
 
             print(f"✅ 账号 {phone} 处理完成")
         except Exception as e:
