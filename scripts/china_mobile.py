@@ -566,6 +566,8 @@ class YP:
             self.signin_status()
             self.click()
             self.get_tasklist(url = 'sign_in_3', app_type = 'cloud_app')
+            self.log(f'\n🌳 果园任务')
+            self.fruit_garden()
             self.log(f'\n📰 公众号任务')
             self.wxsign()
             self.shake()
@@ -1859,6 +1861,86 @@ class YP:
         else:
             self.log(f'❌参与任务失败: {do_task_data.get("msg", "")}')
 
+
+    @catch_errors
+    def fruit_garden(self):
+        """果园：SSO登录 → 查树/水滴 → 等级开宝箱 → 浇水（移植自2.345 1810版）"""
+        token = self.sso()
+        if token is None:
+            self.log('❌ 果园SSO失败')
+            return
+        self.log('-果园专区token刷新成功')
+        login_info_url = (f'{self.fruit_url}login/caiyunsso.do?token={token}'
+                          f'&account={self.account}&targetSourceId=001208&sourceid=1003&enableShare=1')
+        login_headers = {
+            'Host': 'happy.mail.10086.cn',
+            'Upgrade-Insecure-Requests': '1',
+            'User-Agent': self.ua if hasattr(self, 'ua') else 'Mozilla/5.0',
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Referer': 'https://caiyun.feixin.10086.cn:7071/',
+        }
+        try:
+            login_resp = self.send_request(login_info_url, headers=login_headers)
+            tree_cookie = login_resp.request.headers.get('Cookie', '')
+            if not tree_cookie:
+                self.log('❌ 果园登录Cookie为空')
+                return
+            tree_headers = dict(self.treeHeaders)
+            tree_headers['cookie'] = tree_cookie
+
+            do_login_data = self.send_request(f'{self.fruit_url}login/userinfo.do',
+                                              headers=tree_headers).json()
+            if do_login_data.get('result', {}).get('islogin') != 1:
+                self.log('❌ 果园登录失败')
+                return
+
+            # 查树信息与水滴
+            treeinfo_url = f'{self.fruit_url}index/getTreeInfo.do'
+            treeinfo_data = self.send_request(treeinfo_url, headers=tree_headers).json()
+            result = treeinfo_data.get('result', {}) or {}
+            tree_level = result.get('treeLevel', 0)
+            collect_water = result.get('collectWater', 0)
+            self.log(f'-树等级: {tree_level} 剩余水滴: {collect_water}')
+
+            # 等级 2/4/6/8 开宝箱
+            if tree_level in (2, 4, 6, 8):
+                openbox_data = self.send_request(f'{self.fruit_url}prize/openBox.do',
+                                                  headers=tree_headers).json()
+                msg = (openbox_data.get('result') or {}).get('msg', '')
+                self.log(f'-开宝箱: {msg}')
+
+            # 浇水（每次消耗20水滴）
+            watering_amount = collect_water // 20
+            if watering_amount > 0:
+                for _ in range(watering_amount):
+                    w = self.send_request(f'{self.fruit_url}user/watering.do?isFast=0',
+                                           headers=tree_headers).json()
+                    if w.get('success'):
+                        self.log('✔️ 浇水成功')
+                        self.sleep(3)
+            else:
+                self.log('-水滴不足，跳过浇水')
+
+            # 果园任务列表（复用已有 do_fruit_task）
+            self.fruit_task_list(tree_headers)
+        except Exception as exc:
+            self.log(f'❌ 果园异常: {exc}')
+
+    def fruit_task_list(self, tree_headers):
+        """查询并完成果园任务列表"""
+        try:
+            task_url = f'{self.fruit_url}task/taskList.do'
+            task_data = self.send_request(task_url, headers=tree_headers).json()
+            task_list = (task_data.get('result') or {}).get('taskList') or []
+            for t in task_list:
+                name = t.get('taskName', '')
+                task_id = t.get('taskId', '')
+                water_num = t.get('waterNum', 0)
+                status = t.get('status', 0)
+                if status == 0 and task_id:
+                    self.do_fruit_task(name, task_id, water_num)
+        except Exception as exc:
+            self.log(f'❌ 果园任务列表异常: {exc}')
 
     @catch_errors
     def cloud_game(self):
