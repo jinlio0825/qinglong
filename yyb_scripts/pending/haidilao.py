@@ -429,6 +429,8 @@ def get_code(server: str) -> str | None:
 
     base = (os.getenv("YYB_BASE") or "").strip().rstrip("/")
     ref = (os.getenv("YYB_REF") or "").strip()
+    if ref == "1":
+        ref = "6"  # 海底捞需要 Annonen 号（ref=6），ref=1 的 code 无效
     if not base or not ref:
         print("❌ [授权] 未配置 YYB_BASE 或 YYB_REF 环境变量")
         return None

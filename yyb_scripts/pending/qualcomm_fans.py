@@ -143,7 +143,7 @@ REQUEST_TIMEOUT = 30
 LOG_NAME = "骁龙骁友会"
 LOG_ICON = "🎮"
 
-API_BASE = "https://qualcomm.boysup.cn/qualcomm-app"
+API_BASE = "https://miniprogram-service.qualcomm.cn/qualcomm-app"
 PAGE_VERSION = "644"
 LUCK_ACTIVITY_ID = 7
 READ_SECONDS = 300
@@ -416,6 +416,8 @@ def get_code(server: str) -> str | None:
 
     base = (os.getenv("YYB_BASE") or "").strip().rstrip("/")
     ref = (os.getenv("YYB_REF") or "").strip()
+    if ref.strip() == "1":
+        ref = "6"  # 骁龙需要 Annonen 号（ref=6）
     if not base or not ref:
         print("❌ [授权] 未配置 YYB_BASE 或 YYB_REF 环境变量")
         return None

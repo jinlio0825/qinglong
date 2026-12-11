@@ -699,7 +699,26 @@ def set_cached_token(server: str, token: str, expire_time: str) -> None:
 
 
 def login_with_cache(server: str, proxies: Dict[str, str] | None) -> Tuple[str | None, Dict[str, Any] | None]:
-    """优先使用缓存 token（签到日历只读验证用签到接口消息判断），失效自动 code 刷新"""
+    """优先使用注入的 CHANGHONG_TOKEN（2026-12-10 抓包确认，走 getTokenByCode）"""
+    injected = os.getenv("CHANGHONG_TOKEN", "").strip()
+    if injected:
+        print("🔐 [登录] 使用注入的 CHANGHONG_TOKEN")
+        # 验证 token：调 getInfo 看是否返回 userId
+        try:
+            resp = request_with_proxy(
+                "GET",
+                f"{BASE_URL}/gw/applet/appletUser/getInfo",
+                headers={**common_headers(), "token": injected},
+                proxies=proxies, server=server,
+            )
+            data = resp.json()
+            user_id = (data.get("data") or {}).get("id")
+            if user_id:
+                print(f"✅ [登录] 注入 token 有效: userId={user_id}")
+                return injected, data
+            print("⚠️ [登录] 注入 token 无效，走 code 流程")
+        except Exception as exc:
+            print(f"⚠️ [登录] 注入验证异常: {exc}")
     cache_token = get_cached_token(server)
     if cache_token:
         print("🔍 [缓存] 验证 token")
