@@ -1273,14 +1273,18 @@ def _parse_0rtt_response(rbody: bytes, psk: bytes, psk_ch: bytes, type8: bytes,
     recs, _ = mmtls_parse_records(rbody)
     sh = None
     appdata = None
+    alert_payload = None
     for ct, payload in recs:
-        if ct == CT_ALERT:
-            raise RuntimeError(f"0rtt rejected: alert={payload.hex()}")
+        if ct == CT_ALERT and alert_payload is None:
+            alert_payload = payload
         if ct == CT_HANDSHAKE and sh is None:
             sh = payload
         if ct == CT_APPDATA and appdata is None:
             appdata = payload
     if sh is None or appdata is None:
+        if alert_payload is not None:
+            raise RuntimeError(f"0rtt rejected by server: alert={alert_payload.hex()} "
+                               f"(recs={[(hex(c), len(p)) for c, p in recs]})")
         raise RuntimeError("0rtt response missing ServerHello/AppData "
                            f"(recs={[(hex(c), len(p)) for c, p in recs]})")
     candidates = [
