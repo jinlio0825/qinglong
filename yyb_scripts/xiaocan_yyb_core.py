@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
 YYB 协议核心移植层（Go → Python）：QR 登录 / login_buffer / ilink ManualAuth
@@ -350,6 +350,7 @@ class AppSession:
         self.uin = uin
         self.ticket = ticket
         self.device_id = device_id
+        self.host_app_id = b""
 
 
 def parse_login_buffer(login_buffer_b64: str) -> LoginMeta:
@@ -444,14 +445,15 @@ def hybrid_ecdh_encrypt(plaintext: bytes, server_pub: bytes, temp: ManualAuthTem
 
 
 def build_manual_auth_request(login_buffer_b64: str, app_device_id: bytes) -> bytes:
+    """Enhanced 版布局: version 为外层 field 2, appBase 仅含 deviceID, 无空 f6"""
     meta = parse_login_buffer(login_buffer_b64)
-    app_base = pb_len(1, app_device_id) + pb_var(2, APP_VERSION)
+    app_base = pb_len(1, app_device_id)
     third_app = pb_len(1, meta.ticket)
     out = bytearray()
     out += pb_len(1, app_base)
+    out += pb_var(2, APP_VERSION)
     out += pb_len(3, third_app)
     out += pb_var(4, 4)
-    out += pb_len(6, b"")
     out += pb_var(7, 0)
     out += pb_var(8, 6)
     return bytes(out)
@@ -535,6 +537,12 @@ def _safe_bytes(v):
 
 def extract_session(mar: bytes) -> AppSession:
     F = pb_parse(mar)
+    # Enhanced 版检查: F[1].f1 != 0 → ManualAuth 被拒绝（避免误读错误响应）
+    base = F.get(1)
+    if isinstance(base, bytes):
+        base_code = pb_parse(base).get(1)
+        if isinstance(base_code, int) and base_code != 0:
+            raise RuntimeError(f"ManualAuth rejected: code={base_code}")
     f3 = F.get(3)
     if not isinstance(f3, bytes):
         raise ValueError("ManualAuthResponse missing f3")
@@ -1124,7 +1132,7 @@ class MmtlsClient:
     def extract_access_psk(self):
         for ptype, lifetime, entry in self.nst:
             if ptype == 1:
-                psk = _L(self.master, b"PSK_ACCESS", self.h_certv, 32)
+                psk = _L(self.secret, b"PSK_ACCESS", self.h_certv, 32)
                 return psk, entry, lifetime
         raise RuntimeError("no access PSK issued")
 
@@ -1200,7 +1208,8 @@ def _build_psk_client_hello(cr: bytes, ts: int, ticket_entry: bytes) -> bytes:
 def js_login_get_code_v2(session: AppSession, psk: bytes, ticket_entry: bytes,
                          app_id: str) -> str:
     """0-RTT shortlink 取 wx.login code"""
-    plaintext = build_jsapi_plaintext(session.uin, app_id, JS_LOGIN_URL, JS_LOGIN_CMD_ID)
+    plaintext = build_jsapi_plaintext(session.uin, app_id, JS_LOGIN_URL, JS_LOGIN_CMD_ID,
+                                      host_app_id=None)  # Go: 用默认, 不透传 buffer f3
     envelope = build_transfer_packet(session, plaintext)
 
     cr = os.urandom(32)
@@ -1265,6 +1274,8 @@ def _parse_0rtt_response(rbody: bytes, psk: bytes, psk_ch: bytes, type8: bytes,
     sh = None
     appdata = None
     for ct, payload in recs:
+        if ct == CT_ALERT:
+            raise RuntimeError(f"0rtt rejected: alert={payload.hex()}")
         if ct == CT_HANDSHAKE and sh is None:
             sh = payload
         if ct == CT_APPDATA and appdata is None:
@@ -1289,8 +1300,25 @@ def _parse_0rtt_response(rbody: bytes, psk: bytes, psk_ch: bytes, type8: bytes,
             # 尝试 shortlink 解包后 session_decrypt，或直接 session_decrypt
             try:
                 total = struct.unpack(">I", ad[:4])[0]
-                sl_body = ad[16:total] if total <= len(ad) else ad
-                return _extract_code_from_session_pt(sl_body, recv_key)
+                if total >= 16 and total <= len(ad):
+                    sl_body = ad[16:total]
+                    # Enhanced shortlinkHeaderRejection: wpkg f4/f23 非 0 = 传输/业务拒绝
+                    try:
+                        fields, _, size, _ = decode_wpkg_head(sl_body)
+                        if size == len(sl_body):
+                            rej = int(fields.get(4, 0))
+                            rej23 = int(fields.get(23, 0))
+                            if rej != 0:
+                                raise RuntimeError(f"shortlink transport rejected: {rej}")
+                            if rej23 != 0:
+                                raise RuntimeError(f"shortlink application rejected: {rej23}")
+                    except RuntimeError:
+                        raise
+                    except Exception:
+                        pass
+                    return _extract_code_from_session_pt(sl_body, recv_key)
+            except RuntimeError:
+                raise
             except Exception:
                 pass
             try:
@@ -1475,6 +1503,9 @@ if __name__ == "__main__":
         sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
         sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
     sys.exit(0 if _selftest() else 1)
+
+
+
 
 
 
