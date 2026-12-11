@@ -158,7 +158,10 @@ REQUEST_TIMEOUT = 30
 
 BASE_URL = "https://miniscrm-prod.shuyi.org.cn"
 LOGIN_URL = f"{BASE_URL}/saas-gateway/api/mini-app/v1/account/login"
-GET_VCODE_URL = f"{BASE_URL}/saas-gateway/api/agg-trade/v1/signIn/getVCode"
+SIGN_BASE_URL = "https://mkscrm-prod.shuyi.org.cn"
+CAPTCHA_GET_URL = f"{SIGN_BASE_URL}/saas-gateway/api/agg-trade/v1/captcha/get"
+CAPTCHA_CHECK_URL = f"{SIGN_BASE_URL}/saas-gateway/api/agg-trade/v1/captcha/check"
+ACTIVITY_CODE = os.getenv("SHUYI_ACTIVITY_CODE", "SYHDZU6ZJ120518")
 CHECK_VCODE_URL = f"{BASE_URL}/saas-gateway/api/agg-trade/v1/signIn/checkVCode"
 SIGN_IN_URL = f"{BASE_URL}/saas-gateway/api/agg-trade/v1/signIn/insertSignInV3"
 OCR_URL = "http://ocr.onecc.cc/slide/match/b64/json"
@@ -793,33 +796,24 @@ def ocr_slide_distance(target_img: str, bg_img: str) -> float:
             if left_edge < jw:
                 break
 
-        # 在 bg 里逐列扫描，找与 jigsaw 不透明区域色差最大的列（缺口）
+        # 在 bg 里逐列扫描亮度突变找缺口（容器验证过的方案）
         bg_pixels = bg.load()
         bg_w, bg_h = bg.size
-        # 取 jigsaw 中间行做对比模板
-        mid_y = jh // 2
-        template_colors = []
-        for x in range(left_edge, min(left_edge + 10, jw)):
-            for y in range(max(0, mid_y - 5), min(jh, mid_y + 5)):
-                r, g, b, a = pixels[x, y]
-                if a > 200:
-                    template_colors.append((r, g, b))
-
+        ref_diff = 0
         best_x = 0
-        best_diff = 0
-        for bx in range(left_edge, bg_w - (jw - left_edge)):
-            diff = 0
-            cnt = 0
-            for y in range(max(0, mid_y - 5), min(bg_h, mid_y + 5)):
-                r, g, b = bg_pixels[bx, y]
-                for tr, tg, tb in template_colors[:3]:
-                    diff += abs(r - tr) + abs(g - tg) + abs(b - tb)
-                    cnt += 1
-            if cnt > 0 and diff // cnt > best_diff:
-                best_diff = diff // cnt
+        for bx in range(20, bg_w - 60):
+            col_diff = 0
+            for y in range(1, bg_h - 1):
+                r1, g1, b1 = bg_pixels[bx, y]
+                r2, g2, b2 = bg_pixels[bx + 1, y]
+                col_diff += abs(r1 - r2) + abs(g1 - g2) + abs(b1 - b2)
+            if bx == 20:
+                ref_diff = col_diff
+            if col_diff > ref_diff * 2.5:
                 best_x = bx
+                break
 
-        distance = float(best_x - left_edge)
+        distance = float(best_x)
         if distance < 10:
             distance = float(_random.randint(40, 120))
         print(f'🧩 [签到] 像素级缺口定位: 距离={distance:.0f}')
@@ -863,8 +857,48 @@ def sign_in(server: str, token: str, captcha_verification: str, proxies: Dict[st
     return resp.get("resultCode") == "0"
 
 
+def get_vcode_new(server: str, token: str, proxies: Dict[str, str] | None) -> Dict[str, Any] | None:
+    """获取滑块验证码（captcha/get，resultCode="0"）"""
+    resp = api_post(
+        server,
+        CAPTCHA_GET_URL + "?i=1&from=wxapp",
+        token,
+        proxies,
+        {"captchaType": "blockPuzzle"},
+    )
+    if resp.get("resultCode") in ("0000", "0"):
+        return safe_data(resp)
+    print(f"🔍 [签到] captcha/get resp: {json_preview(resp, 300)}")
+    return None
+
+
+def check_vcode(server, token, point_json, vcode_token, proxies=None):
+    """滑块校验 → 返回 captchaVerification"""
+    resp = api_post(
+        server,
+        CAPTCHA_CHECK_URL + "?i=1&from=wxapp",
+        token,
+        proxies,
+        {
+            "captchaType": "blockPuzzle",
+            "token": vcode_token,
+            "pointJson": point_json,
+        },
+    )
+    print(f"🔍 [签到] captcha/check resp: {json_preview(resp, 300)}")
+    if resp.get("resultCode") in ("0000", "0"):
+        return safe_data(resp)
+    return None
+
+
 def do_checkin(server: str, token: str, proxies: Dict[str, str] | None) -> str:
-    vcode = get_vcode(server, token, proxies)
+    """签到（2026-12-11 抓包确认）：
+    1. captcha/get → 滑块图片 + secretKey（ resultCode="0" ）
+    2. 像素定位缺口 → AES-ECB 加密 pointJson
+    3. captcha/check → 返回 captchaVerification（ resultCode="0" ）
+    4. game/sign/sign → 提交签到
+    """
+    vcode = get_vcode_new(server, token, proxies)
     if not vcode:
         msg = "获取滑块验证码失败"
         print(f"❌ [签到] {msg}")
@@ -876,31 +910,61 @@ def do_checkin(server: str, token: str, proxies: Dict[str, str] | None) -> str:
     bg_img = str(vcode.get("originalImageBase64") or "")
 
     distance = ocr_slide_distance(target_img, bg_img)
-    print(f"🧩 [签到] OCR 识别滑动距离: {distance}")
+    print(f"🧩 [签到] 像素缺口定位: {distance}")
 
-    point_json = json.dumps({"x": distance, "y": 5}).replace(" ", "")
+    # x 需要浮点精度——距离按 bg 图实际宽度缩放到 310px 标准宽度
+    # 参考：抓包 pointJson x=199.15151515151516
+    bg_w_actual = 310  # 默认滑块标准宽度
+    try:
+        import io as _io
+        from PIL import Image as _Image
+        _bg_bytes = base64.b64decode(bg_img.split(",", 1)[1] if "," in bg_img[:60] else bg_img)
+        _bg = _Image.open(_io.BytesIO(_bg_bytes))
+        bg_w_actual = _bg.size[0]
+    except Exception:
+        pass
+    scale = 310 / bg_w_actual if bg_w_actual > 0 else 1.0
+    x_float = round(distance * scale, 14)
+    point_json = '{"x":' + str(x_float) + ',"y":5}'  # 不用 json.dumps 避免多余空格
     point_encrypted = aes_encrypt(vcode_key, point_json)[0:22] + "=="
 
-    # 源脚本重试细节：同一验证码最多校验 10 次
-    for attempt in range(1, 11):
-        if not check_vcode(server, token, point_encrypted, vcode_token, proxies):
-            print(f"⚠️ [签到] 第 {attempt} 次滑块验证失败")
-            continue
+    check_result = check_vcode(server, token, point_encrypted, vcode_token, proxies)
+    if not check_result:
+        msg = "滑块验证失败"
+        print(f"❌ [签到] {msg}")
+        return msg
 
-        print("✅ [签到] 滑块验证成功")
-        sign_params = f"{vcode_token}---{json.dumps({'x': distance, 'y': 5})}".replace(" ", "")
-        sign_encrypted = aes_encrypt(vcode_key, sign_params)[0:85]
-        # 源脚本细节：截断后逐个补字母穷举最后一个 base64 字符
-        for letter in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ":
-            captcha_verification = sign_encrypted + letter + "=="
-            if sign_in(server, token, captcha_verification, proxies):
-                print("✅ [签到] 签到成功")
-                return "签到成功"
-            sleep(2)
-        print("⚠️ [签到] 签到结束（验证成功但未获成功响应）")
-        return "签到结束（验证成功但未获成功响应）"
+    captcha_verification = str(check_result.get("captchaVerification") or "")
+    if not captcha_verification:
+        msg = "captchaVerification 为空"
+        print(f"❌ [签到] {msg}")
+        return msg
+    print("✅ [签到] 滑块验证成功")
 
-    msg = "滑块验证失败（已重试 10 次）"
+    # game/sign/sign 提交
+    resp = request_with_proxy(
+        "POST",
+        SIGN_IN_URL + "?i=1&from=wxapp",
+        headers=common_headers(token),
+        json={"activityCode": ACTIVITY_CODE, "captchaVerification": captcha_verification},
+        proxies=proxies,
+        server=server,
+    )
+    try:
+        resp_data = resp.json()
+    except Exception:
+        resp_data = {"raw": resp.text[:300]}
+
+    if resp_data.get("resultCode") in ("0000", "0"):
+        data = resp_data.get("data") or {}
+        rewards = data.get("rewardResults") or []
+        items = []
+        for r in rewards:
+            for a in (r.get("awards") or []):
+                items.append(a.get("activityItemName", ""))
+        print(f"✅ [签到] 签到成功! 奖励: {', '.join(items) if items else '已到账'}")
+        return f"签到成功: {', '.join(items) if items else '已到账'}"
+    msg = f"签到失败[{resp_data.get('resultCode')}]: {resp_data.get('resultMsg', '')}"
     print(f"❌ [签到] {msg}")
     return msg
 
@@ -911,7 +975,7 @@ def login_with_cache(server: str, proxies: Dict[str, str] | None) -> Tuple[str |
     if cache_token:
         print("🔍 [缓存] 验证 token")
         try:
-            if get_vcode(server, cache_token, proxies):
+            if get_vcode_new(server, cache_token, proxies):
                 print("✅ [缓存] token 有效")
                 return cache_token, None
         except Exception as exc:
