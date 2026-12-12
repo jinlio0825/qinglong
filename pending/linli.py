@@ -12,7 +12,7 @@ cron: 59 8 * * *
 环境变量:
     LINLI_ACCOUNTS     必填, 多账号用换行分隔
         格式: YYB地址@账号ref
-        例: 10.0.0.1:8088@user1
+        例: HOST:8088@user1
 
     LINLI_STORE_ID     必填, 企迈门店 ID（小程序 app-config 的 ext.storeId）
     LINLI_ACTIVITY_ID  必填, 签到活动 ID（从签到页请求体抓取）
@@ -26,7 +26,7 @@ cron: 59 8 * * *
         - 本脚本复用你已有的 YYB 取码服务（注册表 code_source=yyb）
 
 示例:
-    export LINLI_ACCOUNTS="10.0.0.1:8088@user1"
+    export LINLI_ACCOUNTS="HOST:8088@user1"
     export LINLI_STORE_ID="123456"
     export LINLI_ACTIVITY_ID="789012"
 

@@ -1250,7 +1250,7 @@ def check_expiration():
 def push_plus_send(title, content, force=False):
     """通过PushPlus推送消息"""
     # 优先读取环境变量，如果未设置则使用默认值
-    token = os.getenv('PUSH_PLUS_TOKEN', '441dc2a5aeee40e08b628e942286a655')
+    token = os.getenv('PUSH_PLUS_TOKEN', "")
     if not token:
         print('⚠️ 未配置 PUSH_PLUS_TOKEN 环境变量，跳过推送')
         return False

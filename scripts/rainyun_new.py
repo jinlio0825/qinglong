@@ -78,10 +78,7 @@ CAP_SOLVE_TIMEOUT = int(os.environ.get("CAP_SOLVE_TIMEOUT", "3000"))
 
 # 雨云账号列表（支持多账号，格式: [("备注名", "用户名", "密码", 提现开关), ...]）
 # 第4个参数为提现开关：1 = 提现，0 = 不提现（每个账号单独配置）
-ACCOUNTS = [
-    ("主号", "yuyun", "123456", 1),
-    ("小号", "yuyun1", "123456", 1),
-]
+ACCOUNTS = []  # 用户账号仅通过环境变量、命令行或私有配置提供
 
 SCRIPT_DIR     = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE_DIR   = os.path.join(SCRIPT_DIR, "rainyun_templates")
@@ -2250,7 +2247,7 @@ def main():
         account_list = list(ACCOUNTS)
 
     if not account_list:
-        print("未配置账号！请在脚本顶部的 ACCOUNTS 中添加，或使用 -u/-p 参数")
+        print("未配置账号！请设置 RAINYUN_USER/RAINYUN_PASS，或使用私有配置文件、-u/-p 参数")
         sys.exit(1)
 
     # 统一解析为 (备注名, 用户名, 密码, 是否提现)

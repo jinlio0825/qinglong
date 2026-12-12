@@ -1,4 +1,3 @@
-
 #!/usr/bin/env node
 /**
  * yunbei.js —— 网易云音乐 · 云贝任务（单文件 / 零依赖）

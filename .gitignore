@@ -1,76 +1,59 @@
-# ============================================================
-# 公开发布范围：只发布「成品脚本」
-#
-#   code_scripts/*.py          可运行的 YYB 取码脚本
-#   code_scripts/pending/*.py  待验证脚本（保留，供参考）
-#   scripts/*.py               非 YYB 成品脚本
-#   scripts/pending/*.py       待适配脚本
-#   各目录 README.md           仅目录说明
-#
-# 其余一律不入库：文档、清单、分析、中间产物、历史版本、
-# 运维脚本、凭据、日志、运行状态、第三方采集。
-# ============================================================
+# 公开范围：两个根文件 + scripts / yyb_scripts / pending 的业务源码和 README。
+# docs、platform、tools_lib 及其他目录全部仅本地保存。
+/*
+!/.gitignore
+!/README.md
+!/scripts/
+!/yyb_scripts/
+!/pending/
 
-# ---- 内部资料（本地保留，不发布）----
-/服务/
-/archive/
-/code_scripts/archive/
-/scripts/archive/
-/.ai/
-/采集/
-/安装包/
-/helmd-cases/
-/.idea/
-/.vscode/
+/scripts/*
+!/scripts/*.py
+!/scripts/*.js
+!/scripts/README.md
+/yyb_scripts/*
+!/yyb_scripts/*.py
+!/yyb_scripts/README.md
+/pending/*
+!/pending/*.py
+!/pending/README.md
 
-# ---- 开发中间产物 ----
-_*.py
-_*.json
-_*.txt
-/_manifest.json
-/_bak_yyb/
-/_bak_cronhdr/
-/_bak_callpatch/
-/_piptmp/
-/_ssh/
-/.claude/
+# 开发测试与取码工具不是业务任务；本地可以保留，禁止公开。
+/yyb_scripts/add_bosideng.py
+/yyb_scripts/batch_analyze.py
+/yyb_scripts/bosideng_precheck.py
+/yyb_scripts/diag403.py
+/yyb_scripts/gujing_test.py
+/yyb_scripts/gujing_test2.py
+/yyb_scripts/waf_test.py
+/yyb_scripts/xcy_token_check.py
+/yyb_scripts/xiaoxiao_precheck.py
+/yyb_scripts/xiaocan_token.py
+/yyb_scripts/xiaocan_token_tool_v2.py
+/yyb_scripts/yyb_protocol_core.py
+/yyb_scripts/yyb_token_frame.py
 
-# ---- 运行态产物（含凭据，绝不入库）----
+# 防止新增测试脚本、缓存和用户凭据误入公开目录。
+**/test_*.py
+**/*_test.py
+**/*_test[0-9].py
+**/*_precheck.py
+**/diag*.py
+**/test_*.js
+**/*.test.js
+**/__pycache__/
+*.pyc
+*.pyo
+*.json
 *.log
+*.har
+*.flows
+*.db
+*.sqlite
+*.sqlite3
 .env
 .env.*
-!.env.example
 *.pem
 *.key
-*.bundle
-config.json
-config.yaml
-accounts.json
-unicom_token_cache.json
-unicom_prize_cache.json
-chinaTelecom_cache.json
-chinaTelecom_huafei_state.json
-xcbwc_data.json
-face_images/
-
-# ---- Python / IDE ----
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-build/
-dist/
-*.egg-info/
-.venv/
-venv/
-*.swp
-*.swo
-
-# ---- 旧根目录兼容副本（已并入 scripts/，不再发布）----
-others.md
-/52破解签到.py
-/xc.js
-
-# ---- 说明 ----
-# code_scripts/pending/ 下的脚本属于「待验证成品」，随库发布；
-# 根目录 /pending/（论坛待适配清单）是待办素材，不发布。
+*.bak
+*.tmp

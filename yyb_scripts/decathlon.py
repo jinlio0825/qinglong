@@ -422,7 +422,7 @@ def get_code(server: str) -> str | None:
     """从 YYB Go 取微信 code
 
     必需环境变量：
-      YYB_BASE  YYB 服务地址，例如 http://192.168.31.102:6712
+      YYB_BASE  YYB 服务地址，例如 http://HOST:PORT
       YYB_REF   YYB 账号 ID
     可选：
       YYB_TOKEN  YYB 协议令牌（服务端开启鉴权时填写）

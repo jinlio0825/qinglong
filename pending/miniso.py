@@ -21,7 +21,7 @@ cron: 22 9 * * *
     MINISO_STORE_ID   门店 ID，默认 Z6XV
 
 示例:
-    export MINISO_ACCOUNTS="10.0.0.1:8088@user1"
+    export MINISO_ACCOUNTS="HOST:8088@user1"
 
 签名说明:
     - 登录：signature = MD5(prefix + timestamp + '#' + nonce)（大写）
