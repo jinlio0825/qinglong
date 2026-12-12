@@ -14,7 +14,7 @@
  * export mswefls= token     多账号换行或者#分隔
  */
 // ============================================================================================================
-const $ = new Env('vx麦斯威尔福利社') 
+const $ = new Env('麦斯威尔福利社') 
 const { ifError } = require('assert')
 const axios = require('axios')
 const md5 = require('md5')

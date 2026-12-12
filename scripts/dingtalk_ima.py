@@ -1,6 +1,7 @@
 
 # -*- coding: utf-8 -*-
 """
+name: 腾讯 ima 每日签到
 IMA Copilot 每日自动签到多账号版
 完全适配青龙 config.sh 钉钉配置（DD_BOT_TOKEN + DD_BOT_SECRET）
 功能：环境变量控制随机延时 + 多账号批量签到 + Cookie失效检测 + 剩余算力查询 + 钉钉汇总推送

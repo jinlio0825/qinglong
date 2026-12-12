@@ -15,7 +15,7 @@
  * export yshyjlb= Authorization 多账号换行或者#分隔
  */
 // ============================================================================================================
-const $ = new Env('vx仰韶会员俱乐部') 
+const $ = new Env('仰韶会员俱乐部') 
 const axios = require('axios')
 const env_name = 'yshyjlb' //环境变量名字
 const env = process.env[env_name] || '' //获取环境变量

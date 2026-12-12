@@ -14,7 +14,7 @@
  * export mpcbh= authorization 多账号换行或者#分隔
  */
 // ============================================================================================================
-const $ = new Env('vx毛铺草本荟') 
+const $ = new Env('毛铺草本荟') 
 const axios = require('axios')
 const md5 = require('md5')
 const env_name = 'mpcbh' //环境变量名字

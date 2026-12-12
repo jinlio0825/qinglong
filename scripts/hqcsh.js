@@ -16,7 +16,7 @@
  * export hqcsh= accountId 多账号换行或者#分隔
  */
 // ============================================================================================================
-const $ = new Env('vx好奇车生活') 
+const $ = new Env('好奇车生活') 
 //const notify = $.isNode() ? require("./sendNotify") : "";
 const axios = require('axios') //青龙发包依赖
 const env_name = 'hqcsh' //环境变量名字
