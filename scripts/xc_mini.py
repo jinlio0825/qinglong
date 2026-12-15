@@ -10,8 +10,8 @@ cron: 20 8 * * *
 小蚕霸王餐 · 微信小程序协议版
 ==================================
 与 xc.py（APP 版）功能对等，但请求特征完全复刻微信小程序：
-  x-platform=mini / x-version=3.22.9.93 / 微信 WebView UA
-  Referer=servicewechat.com/wx52ae177248081591/824/page-frame.html
+  x-platform=mini / x-version=3.23.6.5 / 微信 WebView UA
+  Referer=servicewechat.com/wx52ae177248081591/832/page-frame.html
   每个请求 body 注入 app_id=20（APP 版不带此字段）
   默认请求间隔 3 秒（比 APP 版更保守）
 
@@ -118,11 +118,11 @@ except ImportError:
 # ---------- 小程序端常量(全部来自抓包, 写死不用配) ----------
 BASE_URL = "https://gw.xiaocantech.com/rpc"
 APP_ID = 20
-X_VERSION = "3.22.9.93"
+X_VERSION = "3.23.6.5"
 X_APP_SR = "20"
 X_MODEL = "PKR110 OnePlus"
 DEFAULT_CITY = "330109"
-REFERER = "https://servicewechat.com/wx52ae177248081591/824/page-frame.html"
+REFERER = "https://servicewechat.com/wx52ae177248081591/832/page-frame.html"
 UA = ("Mozilla/5.0 (Linux; Android 16; PKR110 Build/AP3A.240617.008; wv) "
       "AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/156.0.8078.79 "
       "Mobile Safari/537.36 XWEB/1560023 MMWEBSDK/20260902 MMWEBID/3250 "
