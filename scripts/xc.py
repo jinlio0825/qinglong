@@ -24,37 +24,38 @@ cron: 10 8 * * *
 
 ---------- 青龙面板使用 ----------
 脚本管理新建 xc.py，环境变量添加:
-  XCBWC_DATA   必填, 账号 JSON 数组(见下)
+  XC_DATA   必填, 账号 JSON 数组(见下)
   其余变量选配, 不设走默认值
 
 环境变量一览:
-  XCBWC_DATA           账号数据, JSON 数组:
+  XC_DATA           账号数据, JSON 数组:
                        [{"userId":"123456","teemo":"1234567","token":"eyJ...","userName":"昵称"}, ...]
                        userId = x-vayne, teemo = x-teemo(silk_id), token = x-sivir, 抓包请求头复制即可
                        可选字段: phone_middle = 手机号中间4位(风控校验用, 缺省跳过风控)
-  XCBWC_WALLET         true=余额≥1元自动提现支付宝, 默认 false 不提现
-  XCBWC_INTERVAL       请求间隔秒数, 默认 1.0 (太低可能触发风控)
-  XCBWC_BASE_URL       RPC 网关, 默认 https://gwh.xiaocantech.com/rpc
-  XCBWC_UA             User-Agent, 默认 3.18.3.6 安卓 WebView
-  XCBWC_VERSION        x-version, 默认 3.18.3.6
-  XCBWC_APP_SR         x-app-sr, 3.22.x 抓包为 16, 老版不设
-  XCBWC_CHANNEL        x-channel, 3.22.x 抓包为 YYB, 老版不设
-  XCBWC_PHONE_MIDDLE   手机号中间4位(全局兜底, 账号字段优先)
-  XCBWC_BRAND_ENABLE   true=开大牌券抢兑, 默认 true
-  XCBWC_BRAND_TYPE     大牌券 type, 默认 99
-  XCBWC_BRAND_ATTEMPTS 大牌连发次数, 默认 5
-  XCBWC_BRAND_INTERVAL_MS 大牌连发间隔 ms, 默认 100
-  XCBWC_BRAND_BEFORE_MS 提前量 ms, 默认 300
-  XCBWC_BRAND_WAIT_MAX_MS 距开抢最大等待 ms, 默认 180000
-  XCBWC_DD_BOT_TOKEN   钉钉机器人 access_token, 不设不推送
-  XCBWC_DD_BOT_SECRET  钉钉机器人加签密钥 SEC 开头
-  XCBWC_YB_FLASH_IDS   元宝闪购要抢的 exchange_id, 逗号分隔, 不设只看列表不兑换
-  XCBWC_YB_NEW_LEVEL   元宝闪购等级筛选, 默认 3
-  XCBWC_YB_IS_PLUS     元宝闪购含 svip, 默认 true
-  XCBWC_RAIN_CLICK_NUM 红包雨抢包点击次数, 默认 19
-  XCBWC_RAIN_EVENT_ID  指定红包雨场次 id, 默认 0 自动选
-  XCBWC_RAIN_ENABLE    false=关闭红包雨, 默认开
-  XCBWC_RAIN_AD_ENABLE false=关闭红包雨广告加奖, 默认开
+  XC_WALLET         true=余额≥1元自动提现支付宝, 默认 false 不提现
+  XC_INTERVAL       请求间隔秒数, 默认 1.0 (太低可能触发风控)
+  XC_BASE_URL       RPC 网关, 默认 https://gw.xiaocantech.com/rpc
+  XC_UA             User-Agent, 默认 XC;Android;3.23.2;
+  XC_VERSION        x-version, 默认 3.23.2.6
+  XC_CLIENT_VERSION version 头, 默认 3.23.2
+  XC_APP_SR         x-app-sr, 抓包为 16
+  XC_CHANNEL        x-channel, 默认空(APP=机型如VIVO; 不填则服务端按 xiaocan 处理)
+  XC_PHONE_MIDDLE   手机号中间4位(全局兜底, 账号字段优先)
+  XC_BRAND_ENABLE   true=开大牌券抢兑, 默认 true
+  XC_BRAND_TYPE     大牌券 type, 默认 99
+  XC_BRAND_ATTEMPTS 大牌连发次数, 默认 5
+  XC_BRAND_INTERVAL_MS 大牌连发间隔 ms, 默认 100
+  XC_BRAND_BEFORE_MS 提前量 ms, 默认 300
+  XC_BRAND_WAIT_MAX_MS 距开抢最大等待 ms, 默认 180000
+  XC_DD_BOT_TOKEN   钉钉机器人 access_token, 不设不推送
+  XC_DD_BOT_SECRET  钉钉机器人加签密钥 SEC 开头
+  XC_YB_FLASH_IDS   元宝闪购要抢的 exchange_id, 逗号分隔, 不设只看列表不兑换
+  XC_YB_NEW_LEVEL   元宝闪购等级筛选, 默认 3
+  XC_YB_IS_PLUS     元宝闪购含 svip, 默认 true
+  XC_RAIN_CLICK_NUM 红包雨抢包点击次数, 默认 19
+  XC_RAIN_EVENT_ID  指定红包雨场次 id, 默认 0 自动选
+  XC_RAIN_ENABLE    false=关闭红包雨, 默认开
+  XC_RAIN_AD_ENABLE false=关闭红包雨广告加奖, 默认开
 """
 import json
 import os
@@ -71,41 +72,40 @@ import random
 # 必须用 curl_cffi impersonate 浏览器指纹 (依赖: pip install curl_cffi)
 try:
     from curl_cffi import requests as _curl_requests
-    HTTP_IMPERSONATE = os.getenv("XCBWC_IMPERSONATE", "chrome")
+    HTTP_IMPERSONATE = os.getenv("XC_IMPERSONATE", "chrome")
 except ImportError:
     _curl_requests = None
     HTTP_IMPERSONATE = None
 import requests
 
-BASE_URL = os.getenv("XCBWC_BASE_URL", "https://gwh.xiaocantech.com/rpc")
-UA = os.getenv("XCBWC_UA",
-      "Mozilla/5.0 (Linux; Android 15; PKR110 Build/AP3A.240617.008; wv) "
-      "AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/149.0.7827.159 "
-      "Mobile Safari/537.36 AgentWeb/5.0.8  UCBrowser/11.6.4.950  xcapp;3.18.3.6;Android")
-X_VERSION = os.getenv("XCBWC_VERSION", "3.18.3.6")
-X_APP_SR = os.getenv("XCBWC_APP_SR", "")        # 如 16 (3.22.x 抓包)
-X_CHANNEL = os.getenv("XCBWC_CHANNEL", "")      # 如 YYB
+BASE_URL = os.getenv("XC_BASE_URL", "https://gw.xiaocantech.com/rpc")
+UA = os.getenv("XC_UA", "XC;Android;3.23.2;")
+X_VERSION = os.getenv("XC_VERSION", "3.23.2.6")
+X_CLIENT_VERSION = os.getenv("XC_CLIENT_VERSION", "3.23.2")  # version 头（服务端路由用）
+X_APP_SR = os.getenv("XC_APP_SR", "16")        # x-app-sr，抓包 3.23.2 = 16
+APP_ID = int(os.getenv("XC_APP_ID", "16"))  # body app_id, 与 x-app-sr 一致(抓包16)
+X_CHANNEL = os.getenv("XC_CHANNEL", "")      # x-channel, APP=机型(如VIVO); 留空则不发该头
 CITY_CODE = 4501                      # 挑战赛城市码
 DEFAULT_CITY = "330109"
 RECOMMEND_ID = 12159598643
 
-IS_WALLET = os.getenv("XCBWC_WALLET", "false") != "false"
-REQUEST_INTERVAL = float(os.getenv("XCBWC_INTERVAL", "1.0"))
+IS_WALLET = os.getenv("XC_WALLET", "false") != "false"
+REQUEST_INTERVAL = float(os.getenv("XC_INTERVAL", "1.0"))
 
 # 大牌券抢兑(JS 原版 BrandCardAuto 参数)
-BRAND_ENABLE = os.getenv("XCBWC_BRAND_ENABLE", "true").lower() != "false"
-BRAND_TYPE = int(os.getenv("XCBWC_BRAND_TYPE", "99"))
-BRAND_ATTEMPTS = max(1, int(os.getenv("XCBWC_BRAND_ATTEMPTS", "5")))
-BRAND_INTERVAL_MS = max(0, int(os.getenv("XCBWC_BRAND_INTERVAL_MS", "100")))
-BRAND_BEFORE_MS = max(0, int(os.getenv("XCBWC_BRAND_BEFORE_MS", "300")))
-BRAND_WAIT_MAX_MS = int(os.getenv("XCBWC_BRAND_WAIT_MAX_MS", "180000"))
+BRAND_ENABLE = os.getenv("XC_BRAND_ENABLE", "true").lower() != "false"
+BRAND_TYPE = int(os.getenv("XC_BRAND_TYPE", "99"))
+BRAND_ATTEMPTS = max(1, int(os.getenv("XC_BRAND_ATTEMPTS", "5")))
+BRAND_INTERVAL_MS = max(0, int(os.getenv("XC_BRAND_INTERVAL_MS", "100")))
+BRAND_BEFORE_MS = max(0, int(os.getenv("XC_BRAND_BEFORE_MS", "300")))
+BRAND_WAIT_MAX_MS = int(os.getenv("XC_BRAND_WAIT_MAX_MS", "180000"))
 BRAND_HOUR = 9            # 大牌券每天 09:30 开抢
 BRAND_MIN = 30
-PHONE_MIDDLE_GLOBAL = os.getenv("XCBWC_PHONE_MIDDLE", "")
+PHONE_MIDDLE_GLOBAL = os.getenv("XC_PHONE_MIDDLE", "")
 
 # 钉钉机器人 (不设则不发)
-DD_BOT_TOKEN = os.getenv("XCBWC_DD_BOT_TOKEN", "")
-DD_BOT_SECRET = os.getenv("XCBWC_DD_BOT_SECRET", "")
+DD_BOT_TOKEN = os.getenv("XC_DD_BOT_TOKEN", "")
+DD_BOT_SECRET = os.getenv("XC_DD_BOT_SECRET", "")
 SCRIPT_NAME = "小蚕霸王餐"
 
 AD_SIGN_KEY = "lcjkbqadfrzsewxy"
@@ -164,14 +164,14 @@ def dingtalk_send(content):
 
 
 def env_data():
-    raw = os.getenv("XCBWC_DATA", "")
+    raw = os.getenv("XC_DATA", "")
     if not raw:
-        for p in ("xcbwc_data.json", "accounts.json"):
+        for p in ("xc_data.json", "xcbwc_data.json", "accounts.json"):
             if os.path.exists(p):
                 raw = open(p, encoding="utf-8").read()
                 break
     if not raw:
-        raise SystemExit("请设置环境变量 XCBWC_DATA=[{userId,teemo,token,userName},...]")
+        raise SystemExit("请设置环境变量 XC_DATA=[{userId,teemo,token,userName},...]")
     data = json.loads(raw)
     return data if isinstance(data, list) else [data]
 
@@ -212,6 +212,7 @@ class XiaocanUser:
             "x-teemo": self.teemo,
             "x-annie": "XC",
             "x-version": X_VERSION,
+            "version": X_CLIENT_VERSION,
             "x-vayne": self.userId,
             "x-sivir": self.token,
             "x-platform": "Android",
@@ -236,6 +237,8 @@ class XiaocanUser:
         return {"x-ashe": ashe, "x-garen": ts, "x-nami": nami}
 
     def rpc(self, server, method, body, no_delay=False):
+        if isinstance(body, dict) and "app_id" not in body:
+            body = {**body, "app_id": APP_ID}
         headers = {**self.headers, "servername": server, "methodname": method,
                    **self._sign_headers(self.teemo, server, method)}
         # TLS 指纹: 有 curl_cffi 用之(绕 WAF), 无则回落 requests(会被 403)
@@ -266,11 +269,13 @@ class XiaocanUser:
 
     def yb_rpc(self, server, method, body, no_delay=False):
         """元宝社区通道: H5 头。"""
+        if isinstance(body, dict) and "app_id" not in body:
+            body = {**body, "app_id": APP_ID}
         headers = {**self.headers,
                    "origin": "https://gw.djtaoke.cn",
                    "referer": "https://gw.djtaoke.cn/",
                    "x-platform": "h5",
-                   "x-version": "3.18.3",
+                   "x-version": X_VERSION,  # 原 3.18.3，跟随客户端版本
                    "servername": server,
                    "methodname": method,
                    **self._sign_headers(self.teemo, server, method)}
@@ -313,7 +318,7 @@ class XiaocanUser:
         d = self.rpc("RedPackService", "RedPackService.GetAppRedPackList", {
             "silk_id": self.silk_id, "page_size": 1000, "page": 1})
         # 红包雨自动执行
-        if os.getenv("XCBWC_RAIN_ENABLE", "true") != "false":
+        if os.getenv("XC_RAIN_ENABLE", "true") != "false":
             self.RedPackRainAuto()
         return len(d.get("unused_items") or [])
 
@@ -425,8 +430,8 @@ class XiaocanUser:
 
     # ---------- 元宝闪购 ----------
     def ListYbFlashSaleExchanges(self):
-        new_level = int(os.getenv("XCBWC_YB_NEW_LEVEL", "3"))
-        is_plus = os.getenv("XCBWC_YB_IS_PLUS", "true") != "false"
+        new_level = int(os.getenv("XC_YB_NEW_LEVEL", "3"))
+        is_plus = os.getenv("XC_YB_IS_PLUS", "true") != "false"
         d = self.yb_rpc("SilkwormCommunity", "SilkwormMobileCommunityService.ListFlashSaleExchanges", {
             "silk_id": self.silk_id, "is_plus": is_plus,
             "new_level": new_level, "user_id": int(self.userId) if self.userId.isdigit() else 0})
@@ -472,15 +477,16 @@ class XiaocanUser:
 
     def YbFlashSale(self):
         self.CollectYbPoints()
-        ids = [int(x) for x in re.split(r"[,，\s]+", os.getenv("XCBWC_YB_FLASH_IDS", "")) if x.strip()]
+        _flash_ids = os.getenv("XC_YB_FLASH_IDS") or os.getenv("XC_YB_GOODS_ID", "")
+        ids = [int(x) for x in re.split(r"[,，\s]+", _flash_ids) if x.strip().isdigit()]
         items = self.ListYbFlashSaleExchanges()
         if not ids:
-            log("[元宝闪购] 未配置 XCBWC_YB_FLASH_IDS, 仅展示列表不兑换")
+            log("[元宝闪购] 未配置 XC_YB_FLASH_IDS, 仅展示列表不兑换")
             return
-        wait_max = float(os.getenv("XCBWC_YB_FLASH_WAIT_MAX_MS", "180000")) / 1000
-        before = float(os.getenv("XCBWC_YB_FLASH_BEFORE_MS", "300")) / 1000
-        attempts = max(1, int(os.getenv("XCBWC_YB_FLASH_ATTEMPTS", "10")))
-        interval = float(os.getenv("XCBWC_YB_FLASH_INTERVAL_MS", "100")) / 1000
+        wait_max = float(os.getenv("XC_YB_FLASH_WAIT_MAX_MS", "180000")) / 1000
+        before = float(os.getenv("XC_YB_FLASH_BEFORE_MS", "300")) / 1000
+        attempts = max(1, int(os.getenv("XC_YB_FLASH_ATTEMPTS", "10")))
+        interval = float(os.getenv("XC_YB_FLASH_INTERVAL_MS", "100")) / 1000
         for eid in ids:
             item = next((x for x in items if int(x.get("exchange_id") or 0) == eid), None)
             if not item:
@@ -589,7 +595,7 @@ class XiaocanUser:
             "timestamp": ts, "nonce": nonce, "bus_type": 1, "sign": sign})
 
     def RedPackRainAdAuto(self, click_num):
-        if os.getenv("XCBWC_RAIN_AD_ENABLE", "true") == "false":
+        if os.getenv("XC_RAIN_AD_ENABLE", "true") == "false":
             return
         d0 = self.IsRedPackRainAdViewedV2()
         if d0.get("is_viewed") is True:
@@ -607,11 +613,11 @@ class XiaocanUser:
             log(f"[红包雨] 广告加奖失败: {json.dumps(d2.get('status') or {}, ensure_ascii=False)[:80]}")
 
     def RedPackRainAuto(self):
-        click_num = int(os.getenv("XCBWC_RAIN_CLICK_NUM", "19"))
-        wait_max = float(os.getenv("XCBWC_RAIN_WAIT_MAX_MS", "120000")) / 1000
-        before = float(os.getenv("XCBWC_RAIN_BEFORE_MS", "200")) / 1000
-        join_after = float(os.getenv("XCBWC_RAIN_JOIN_AFTER_MS", "300")) / 1000
-        fixed_event = int(os.getenv("XCBWC_RAIN_EVENT_ID", "0"))
+        click_num = int(os.getenv("XC_RAIN_CLICK_NUM", "19"))
+        wait_max = float(os.getenv("XC_RAIN_WAIT_MAX_MS", "120000")) / 1000
+        before = float(os.getenv("XC_RAIN_BEFORE_MS", "200")) / 1000
+        join_after = float(os.getenv("XC_RAIN_JOIN_AFTER_MS", "300")) / 1000
+        fixed_event = int(os.getenv("XC_RAIN_EVENT_ID", "0"))
         today = time.strftime("%Y-%m-%d")
         events = self.GetRedPackRainEventsByDate(today)
         now = time.time()
@@ -702,6 +708,22 @@ class XiaocanUser:
     def HasExtraBrandCardPool(self):
         return self.BrandCardRpc("VipRightsService.HasExtraBrandCardPool", {"silk_id": self.silk_id})
 
+    def ExtraBrandCardGrabTime(self):
+        """新版大牌券抢券时间: {hasExtraPool, startTime, status}(主通道 rpc)。"""
+        try:
+            d = self.rpc("SilkwormVip", "VipRightsService.ExtraBrandCardGrabTime",
+                         {"silk_id": self.silk_id})
+            info = d.get("info") or d
+            # 实际返回为顶层 snake_case: has_extra_pool / start_time
+            has = info.get("has_extra_pool", info.get("hasExtraPool"))
+            st = info.get("start_time", info.get("startTime"))
+            log(f"[大牌] 额外券池={'有' if has else '无'}"
+                + (f" 开抢 {time.strftime('%m-%d %H:%M:%S', time.localtime(st))}" if st else ""))
+            return info
+        except Exception as e:
+            log(f"[大牌抢券时间] 异常: {e}")
+            return {}
+
     def ExtraBrandCardPool(self):
         return self.BrandCardRpc("VipRightsService.ExtraBrandCardPool", {"silk_id": self.silk_id})
 
@@ -740,7 +762,7 @@ class XiaocanUser:
     def BrandCardAuto(self):
         """大牌券抢兑主流程(JS BrandCardAuto 逐行对照移植)。"""
         if not BRAND_ENABLE:
-            log("[大牌] 未开启(XCBWC_BRAND_ENABLE=false), 跳过")
+            log("[大牌] 未开启(XC_BRAND_ENABLE=false), 跳过")
             return False
         self.GetServerTimeOffset()
         a2 = self.HasExtraBrandCardPool()
@@ -800,6 +822,288 @@ class XiaocanUser:
         return cards
 
 
+    # ---------- 小程序对齐：APP 同样可用的增强查询/活动 ----------
+    def SignInInfo(self):
+        """签到状态: 连续天数/今日是否已签/成长值节点(抓包确认 UserSignInDays+SignInNode)。"""
+        try:
+            d = self.rpc("SilkwormVip", "VipRightsService.UserSignInDays", {"silk_id": self.silk_id})
+            days = d.get("days")
+            signed = d.get("is_today_signed")
+            if days is not None:
+                log(f"[签到状态] 连续 {days} 天 | 今日{'已' if signed else '未'}签")
+            n = self.rpc("SilkwormVip", "VipRightsService.SignInNode",
+                         {"silk_id": self.silk_id, "need_status": True})
+            nodes = n.get("nodes") or []
+            nxt = next((x for x in nodes if not x.get("rewarded")), None)
+            if nxt:
+                log(f"[成长值] 下一节点 {nxt.get('days')}天 → +{nxt.get('value')} 成长值")
+            return days, signed
+        except Exception as e:
+            log(f"[签到状态] 异常: {e}")
+            return None, None
+
+    def GetPointTaskAwardProgress(self):
+        """任务进度里程碑(3/5/8 个任务各领 500 分)。"""
+        try:
+            d = self.rpc("ActivityTask", "ActivityTaskMobileService.GetPointTaskAwardProgress",
+                         {"silk_id": self.silk_id})
+            nodes = d.get("nodes") or []
+            done = d.get("completed_count") or 0
+            total = d.get("total_count") or 0
+            avail = [n for n in nodes if n.get("available")]
+            log(f"[任务里程碑] 已完成 {done}/{total}" + (f"，可领 {len(avail)} 个奖励" if avail else ""))
+            return nodes
+        except Exception as e:
+            log(f"[任务里程碑] 异常: {e}")
+            return []
+
+    def GetUnreceivedPointRecords(self):
+        """未领取积分明细(含即将过期)。"""
+        try:
+            d = self.rpc("ActivityTask", "ActivityTaskMobileService.GetUnReceivedPointRecords", {
+                "silk_id": self.silk_id, "page": 1, "page_size": 5})
+            point = d.get("point") or {}
+            items = point.get("items") or []
+            expiring = [i for i in items if i.get("will_expired")]
+            if items:
+                log(f"[未领积分] {len(items)} 条 共 {point.get('points')} 分"
+                    + (f"，其中 {len(expiring)} 条即将过期" if expiring else ""))
+            return items
+        except Exception as e:
+            log(f"[未领积分] 异常: {e}")
+            return []
+
+    def GetUpgradeTask(self):
+        """成长值任务列表(看视频/下单/邀请等)。"""
+        try:
+            d = self.rpc("SilkwormVip", "SilkwormVipPoint.UpgradeTask",
+                         {"silk_id": self.silk_id, "source": 2})
+            tasks = d.get("tasks") or []
+            if tasks:
+                log(f"[成长值任务] {len(tasks)} 项")
+                for t in tasks[:8]:
+                    prog = t.get("progress") or {}
+                    log(f"  {t.get('title')} +{t.get('score')}成长值 "
+                        f"({prog.get('daily_completed_count')}/{prog.get('daily_limit')})")
+            return tasks
+        except Exception as e:
+            log(f"[成长值任务] 异常: {e}")
+            return []
+
+    def GetYbPoint(self):
+        data = self.GetActivityTaskStatusV2()
+        return (data.get("data") or {}).get("yb_point") or 0
+
+    def YbLotteryInfo(self):
+        """元宝抽奖信息: 每日上限/单次消耗。"""
+        try:
+            d = self.rpc("ActivityTask", "ActivityTaskMobileService.YbLotteryInfo", {"silk_id": self.silk_id})
+            info = d.get("lottery_info") or {}
+            if info:
+                log(f"[元宝抽奖] 每日上限 {info.get('daily_limit')} 次, 单次消耗 {info.get('cost')} 元宝")
+            return info
+        except Exception as e:
+            log(f"[元宝抽奖信息] 异常: {e}")
+            return {}
+
+    def YbLottery(self):
+        """元宝抽奖一次(消耗元宝)。"""
+        try:
+            d = self.rpc("ActivityTask", "ActivityTaskMobileService.YbLottery", {
+                "silk_id": self.silk_id, "send_channel": 1})
+            prizes = d.get("prizes") or []
+            if prizes:
+                log(f"[元宝抽奖] 获得 {len(prizes)} 个奖品")
+            else:
+                st = d.get("status") or {}
+                log(f"[元宝抽奖] {st.get('msg', st.get('code'))}")
+            return d
+        except Exception as e:
+            log(f"[元宝抽奖] 异常: {e}")
+            return {}
+
+    def TodayExchange(self):
+        """今日可兑换商品(抓包确认)。"""
+        try:
+            ingot = self.GetYbPoint()
+            d = self.rpc("SilkwormCommunity", "SilkwormMobileCommunityService.TodayExchange", {
+                "silk_id": self.silk_id, "new_level": 4, "is_plus": True, "ingot": int(ingot)})
+            goods = d.get("goods") or []
+            if goods:
+                log(f"[今日兑换] {len(goods)} 项")
+                for g in goods:
+                    log(f"  {g.get('goods_name')} 需 {g.get('ingot')} 元宝")
+            return goods
+        except Exception as e:
+            log(f"[今日兑换] 异常: {e}")
+            return []
+
+    def GetUserTencentVipInfo(self):
+        """腾讯 VIP 权益(含抢券节奏 grab_time/next_time)。"""
+        try:
+            d = self.rpc("SilkwormVip", "VipRightsService.UserTencentVipInfo", {"silk_id": self.silk_id})
+            info = d.get("info") or {}
+            if info:
+                log(f"[腾讯VIP] 有额度={info.get('has_quota')} 可抢={info.get('available_count')} "
+                    f"抢过={info.get('grab_time')} 有库存={info.get('has_inventory')}")
+            return info
+        except Exception as e:
+            log(f"[腾讯VIP] 异常: {e}")
+            return {}
+
+    def GetBrandCardExpiredTime(self, card_type=1):
+        """已持有大牌券的过期时间。"""
+        try:
+            d = self.rpc("SilkwormVip", "VipRightsService.GetBrandCardExpiredTime",
+                         {"silk_id": self.silk_id, "type": int(card_type)})
+            ts = d.get("expired_at")
+            if ts:
+                log(f"[大牌] type={card_type} 券过期时间: "
+                    f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(ts))}")
+            return ts
+        except Exception as e:
+            log(f"[大牌过期时间] 异常: {e}")
+            return None
+
+    def ListProcessingUserPromotion(self):
+        """查进行中的挑战(进度)。"""
+        try:
+            d = self.rpc("SilkwormChallenge", "ChallengeService.ListProcessingUserPromotion",
+                         {"silk_id": self.silk_id})
+            ups = d.get("user_promotions") or []
+            for up in ups:
+                p = up.get("promotion") or {}
+                ut = up.get("user_task") or {}
+                log(f"[挑战赛] 进行中: {p.get('name')} (已邀 {ut.get('current_number')})")
+            return ups
+        except Exception as e:
+            log(f"[进行中挑战] 异常: {e}")
+            return []
+
+    def GetUserMaxRedPack(self):
+        """当前可用红包(平台/美团/饿了么)最大值。"""
+        try:
+            d = self.rpc("RedPackService", "RedPackService.GetUserMaxRedPack", {"silk_id": self.silk_id})
+            packs = d.get("platform_red_packs") or []
+            mt = d.get("meituan_red_pack")
+            ele = d.get("eleme_red_pack")
+            log(f"[红包] 平台 {len(packs)} 个 | 美团{'有' if mt else '无'} 饿了么{'有' if ele else '无'}")
+            return d
+        except Exception as e:
+            log(f"[最大红包] 异常: {e}")
+            return {}
+
+
+    # ---------- 小程序对齐：剩余接口 ----------
+    def GetDailyTaskList(self):
+        """拉日常任务列表(抓包: silk_id/user_id/city_code/platform)。注意与 GetDailyTask(加次数)不同。"""
+        try:
+            d = self.rpc("ActivityTask", "ActivityTaskMobileService.GetDailyTask", {
+                "silk_id": self.silk_id,
+                "city_code": int(self.city) if self.city.isdigit() else 0,
+                "user_id": int(self.userId) if self.userId.isdigit() else 0,
+                "platform": 3})
+            lst = ((d.get("data") or {}).get("list")) or []
+            if lst:
+                log(f"[任务列表] 共 {len(lst)} 项")
+                for t in lst[:20]:
+                    limit = t.get("limit_num") or 0
+                    done = t.get("completed_num") or 0
+                    log(f"  id={t.get('id')} {t.get('brief_title') or t.get('title')} "
+                        f"+{t.get('point')}分 {done}/{limit} platform={t.get('platform')}")
+            return lst
+        except Exception as e:
+            log(f"[任务列表] 异常: {e}")
+            return []
+
+    def GetUserPointHistory(self, page=1, page_size=10):
+        """积分/元宝流水。"""
+        try:
+            d = self.rpc("ActivityTask", "ActivityTaskMobileService.UserPointHistory", {
+                "silk_id": self.silk_id, "page": page, "page_size": page_size,
+                "type": 1, "action": 1})
+            lst = ((d.get("data") or {}).get("list")) or []
+            if lst:
+                log(f"[流水] 最近 {len(lst)} 条")
+                for it in lst[:10]:
+                    log(f"  {it.get('time')} {it.get('title')} +{it.get('point')}")
+            return lst
+        except Exception as e:
+            log(f"[流水] 异常: {e}")
+            return []
+
+    def TakeGift(self):
+        """领渠道礼包(有副作用; 只定义, 主流程不自动调用)。"""
+        try:
+            d = self.rpc("MarketingAutomationChannel", "ChannelService.TakeGift", {"silk_id": self.silk_id})
+            st = d.get("status") or {}
+            log(f"[礼包] {'领取成功' if st.get('code') == 0 else st.get('msg', st.get('code'))}")
+            return st.get("code") == 0
+        except Exception as e:
+            log(f"[礼包] 异常: {e}")
+            return False
+
+    def GetUserRedPackNum(self):
+        d = self.rpc("RedPackService", "RedPackService.GetUserRedPackNum", {"silk_id": self.silk_id})
+        return d.get("num") or 0
+
+    def GetUserCardNumber(self):
+        d = self.rpc("SilkwormCard", "SilkwormCardService.GetUserCardNumber",
+                     {"silk_id": self.silk_id, "card_number_mode": 1})
+        return d.get("can_use_number") or 0
+
+    def GetLotteryProgress(self):
+        """转盘抽奖进度(首档/二档宝箱)。"""
+        try:
+            d = self.rpc("SilkwormLottery", "SilkwormLotteryMobile.GetLotteryProgress",
+                         {"silk_id": self.silk_id})
+            p = d.get("lottery_progress") or {}
+            if p:
+                log(f"[抽奖进度] 首档 {p.get('first_step_count')} 二档 {p.get('second_step_count')} "
+                    f"已抽 {p.get('lottery_count')} 次"
+                    f" | 首档宝箱{'已领' if p.get('has_got_first_step_prize') else '可领'}"
+                    f" 二档宝箱{'已领' if p.get('has_got_second_step_prize') else '可领'}")
+            return p
+        except Exception as e:
+            log(f"[抽奖进度] 异常: {e}")
+            return {}
+
+    def ListExchangesV2(self, ingot=None):
+        """元宝兑换列表(抓包参数: ingot/is_plus/new_level/filters/is_available/plus_only)。"""
+        try:
+            if ingot is None:
+                ingot = self.GetYbPoint()
+            d = self.rpc("SilkwormCommunity", "SilkwormMobileCommunityService.ListExchangesV2", {
+                "silk_id": self.silk_id, "new_level": 4, "is_plus": True,
+                "ingot": int(ingot), "filters": [], "is_available": False, "plus_only": False})
+            lst = d.get("list") or []
+            if lst:
+                log(f"[元宝兑换] 列表 {len(lst)} 项")
+                for it in lst[:12]:
+                    log(f"  id={it.get('exchange_id')} {it.get('goods_name')} "
+                        f"价={it.get('community_silk')} 库存={it.get('daily_stock')}")
+            return lst
+        except Exception as e:
+            log(f"[元宝兑换] 异常: {e}")
+            return []
+
+    def BrandCardInfo(self):
+        """大牌券持有状态(抓包: limited_type/include_card_summary/silk_id)。"""
+        try:
+            d = self.rpc("SilkwormVip", "VipRightsService.BrandCardInfo", {
+                "silk_id": self.silk_id, "limited_type": 0, "include_card_summary": True})
+            info = d.get("info") or {}
+            pools = info.get("pools") or []
+            if pools:
+                log(f"[大牌] 持有状态: 今日已抢 {'是' if info.get('today_grabbed') else '否'}")
+                for pp in pools:
+                    log(f"  type={pp.get('type')} {pp.get('name')} 库存={pp.get('has_inventory')}")
+            return info
+        except Exception as e:
+            log(f"[大牌持有] 异常: {e}")
+            return {}
+
+
 # ---------- 主流程 ----------
 def run_account(u):
     info = u.GetUserInfo()
@@ -811,10 +1115,35 @@ def run_account(u):
     u.RiskPhoneCheck()
     u.BindInviter()
     u.SignInLottery()
+    try:
+        u.SignInInfo()
+    except Exception as e:
+        log(f"[签到状态] 异常: {e}")
     u.OpenBox()
+    # 领渠道礼包(小程序有此效益动作, APP 对齐)
+    try:
+        u.TakeGift()
+    except Exception as e:
+        log(f"[礼包] 异常: {e}")
     u.YbFlashSale()
+    # 元宝抽奖: 任务存在且元宝够才抽(与小程序一致)
+    try:
+        yb_info = u.YbLotteryInfo()
+        cost = int((yb_info or {}).get("cost") or 0)
+        if cost and u.GetYbPoint() >= cost:
+            u.YbLottery()
+        elif not cost:
+            pass  # 未取到消耗, 不盲抽
+        else:
+            log(f"[元宝抽奖] 元宝不足(需 {cost})")
+    except Exception as e:
+        log(f"[元宝抽奖] 异常: {e}")
 
-    # 挑战赛: 先拉可报名列表, 只报列表里实际存在的, 不写死 id
+    # 挑战赛: 先报进行中的进度, 再拉可报名列表, 只报列表里实际存在的
+    try:
+        u.ListProcessingUserPromotion()
+    except Exception as e:
+        log(f"[挑战赛] 进行中查询异常: {e}")
     try:
         promos = u.ListNormalPromotionsByUser()
         if not promos:
@@ -833,7 +1162,11 @@ def run_account(u):
         else:
             u.GetDailyTask(t)
 
-    # 抽奖: 用幸运次数决定抽几次, 0 次不发请求(与 xc_mini 一致)
+    # 抽奖进度(首档/二档宝箱), 然后按幸运次数决定抽几次
+    try:
+        u.GetLotteryProgress()
+    except Exception as e:
+        log(f"[抽奖进度] 异常: {e}")
     li = u.LotteryInfo()
     lucky = int((li or {}).get("lucky_times") or 0)
     if lucky:
@@ -854,6 +1187,23 @@ def run_account(u):
         if balance and balance >= 1:
             u.ClientWithdraw(balance)
 
+    # 小程序对齐增强查询(纯查询/领奖, 失败不影响主流程)
+    for fn_name, label in [
+        ("GetPointTaskAwardProgress", "任务里程碑"),
+        ("GetUnreceivedPointRecords", "待领积分"),
+        ("GetUpgradeTask", "成长值任务"),
+        ("TodayExchange", "今日兑换"),
+        ("GetUserTencentVipInfo", "腾讯VIP"),
+        ("ListProcessingUserPromotion", "进行中挑战"),
+        ("GetUserMaxRedPack", "最大红包"),
+        ("GetBrandCardExpiredTime", "大牌过期时间"),
+        ("GetUserPointHistory", "积分流水"),
+    ]:
+        try:
+            getattr(u, fn_name)()
+        except Exception as e:
+            log(f"[{label}] 异常: {e}")
+
     # 资产汇总 (红包雨在 GetRedPack 内自动触发)
     red_packs = u.GetRedPack()
     points = u.GetPoint()
@@ -867,7 +1217,7 @@ def main():
     log(f"共 {len(accounts)} 个账号")
 
     # 抢兑模式判定(与 xc_mini 一致): 9:05 ~ 9:35 启动 → 只抢大牌券
-    # (元宝闪购走日常流程里的 YbFlashSale, 由 XCBWC_YB_FLASH_IDS 控制)
+    # (元宝闪购走日常流程里的 YbFlashSale, 由 XC_YB_FLASH_IDS 控制)
     now_lt = time.localtime()
     now_minutes = now_lt.tm_hour * 60 + now_lt.tm_min
     if BRAND_ENABLE and 545 < now_minutes <= 575:
