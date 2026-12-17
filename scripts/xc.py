@@ -54,6 +54,7 @@ cron: 10 8 * * *
   XC_YB_IS_PLUS     元宝闪购含 svip, 默认 true
   XC_RAIN_CLICK_NUM 红包雨抢包点击次数, 默认 19
   XC_RAIN_EVENT_ID  指定红包雨场次 id, 默认 0 自动选
+  XC_FREE_REDPACK_ENABLE false=关闭免费开红包(合作活动), 默认开
   XC_RAIN_ENABLE    false=关闭红包雨, 默认开
   XC_RAIN_AD_ENABLE false=关闭红包雨广告加奖, 默认开
 """
@@ -85,6 +86,14 @@ X_CLIENT_VERSION = os.getenv("XC_CLIENT_VERSION", "3.23.2")  # version 头（服
 X_APP_SR = os.getenv("XC_APP_SR", "16")        # x-app-sr，抓包 3.23.2 = 16
 APP_ID = int(os.getenv("XC_APP_ID", "16"))  # body app_id, 与 x-app-sr 一致(抓包16)
 X_CHANNEL = os.getenv("XC_CHANNEL", "")      # x-channel, APP=机型(如VIVO); 留空则不发该头
+# 合作活动 H5(WebView) 通道: 免费开红包等 (抓包 gwh + hzaiguojiang + app_id=10)
+PARTNER_BASE_URL = os.getenv("XC_PARTNER_BASE_URL", "https://gwh.xiaocantech.com/rpc")
+PARTNER_APP_SR = os.getenv("XC_PARTNER_APP_SR", "10")
+PARTNER_APP_ID = int(os.getenv("XC_PARTNER_APP_ID", "10"))
+PARTNER_UA = os.getenv("XC_PARTNER_UA",
+    "Mozilla/5.0 (Linux; Android 16; PKR110 Build/AP3A.240617.008; wv) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/138.0.7204.179 "
+    "Mobile Safari/537.36 AgentWeb/5.0.8  UCBrowser/11.6.4.950  xcapp;3.23.2.6;Android")
 CITY_CODE = 4501                      # 挑战赛城市码
 DEFAULT_CITY = "330109"
 RECOMMEND_ID = 12159598643
@@ -705,6 +714,48 @@ class XiaocanUser:
             if not no_delay:
                 time.sleep(self.interval)
 
+    def partner_rpc(self, server, method, body, no_delay=False):
+        """合作活动 H5(WebView) 专用通道: gwh + hzaiguojiang origin + app_id=10 + WebView UA。"""
+        b = dict(body) if isinstance(body, dict) else body
+        if isinstance(b, dict):
+            b["app_id"] = PARTNER_APP_ID  # 强制 10, 覆盖主通道的 16
+        headers = {**self.headers,
+                   "origin": "https://gw.hzaiguojiang.com",
+                   "referer": "https://gw.hzaiguojiang.com/",
+                   "user-agent": PARTNER_UA,
+                   "x-app-sr": PARTNER_APP_SR,
+                   "x-requested-with": "com.realtech.xiaocan",
+                   "content-type": "application/json",
+                   "servername": server,
+                   "methodname": method,
+                   **self._sign_headers(self.teemo, server, method)}
+        try:
+            send = _curl_requests.post if _curl_requests else requests.post
+            kwargs = {"json": b, "headers": headers, "timeout": 20}
+            if _curl_requests:
+                kwargs["impersonate"] = HTTP_IMPERSONATE
+            r = send(PARTNER_BASE_URL, **kwargs)
+            return r.json() if r.status_code == 200 else {}
+        except Exception as e:
+            log(f"[ERROR] {method}: {e}")
+            return {}
+        finally:
+            if not no_delay:
+                time.sleep(self.interval)
+
+    def LotterySendRedPack(self):
+        """免费开红包(合作活动发红包): 抓包 code=0。有副作用, 默认不自动跑。"""
+        try:
+            d = self.partner_rpc("SilkwormMarketing",
+                                 "PartnerPromotionService.LotterySendRedPack",
+                                 {"silk_id": self.silk_id})
+            st = d.get("status") or {}
+            log(f"[免费开红包] code={st.get('code')} {st.get('msg','')}")
+            return d
+        except Exception as e:
+            log(f"[免费开红包] 异常: {e}")
+            return {}
+
     def HasExtraBrandCardPool(self):
         return self.BrandCardRpc("VipRightsService.HasExtraBrandCardPool", {"silk_id": self.silk_id})
 
@@ -1104,6 +1155,28 @@ class XiaocanUser:
             return {}
 
 
+    # ---------- VIP 红包(开红包领饭票): 仅查询配置 ----------
+    def VipPrizes(self):
+        """查 VIP 红包配置: 当前积分/剩余次数/各档位(amount个/cost/vipLevel/inventory)。只读, 不开奖。"""
+        try:
+            d = self.rpc("SilkwormVip", "SilkwormVipMobile.VipPrizes", {"silk_id": self.silk_id})
+            info = d.get("data") or d
+            score = info.get("currentScore", info.get("current_score"))
+            remain = info.get("remainingAmount", info.get("remaining_amount"))
+            log(f"[VIP红包] 当前积分 {score} 剩余次数 {remain}")
+            cfgs = info.get("redPackConfig") or info.get("red_pack_config") or []
+            for i, c in enumerate(cfgs):
+                daily = c.get("dailyRedPackVipConfig") or c.get("daily_red_pack_vip_config") or []
+                for item in daily:
+                    log(f"  档位{vip if (vip:=item.get('vipLevel', item.get('vip_level'))) else i} "
+                        f"开{item.get('amount')}个红包 消耗{item.get('cost')} "
+                        f"库存{item.get('inventory')} 倍数{item.get('multiplier')}")
+            return info
+        except Exception as e:
+            log(f"[VIP红包] 异常: {e}")
+            return {}
+
+
 # ---------- 主流程 ----------
 def run_account(u):
     info = u.GetUserInfo()
@@ -1198,11 +1271,19 @@ def run_account(u):
         ("GetUserMaxRedPack", "最大红包"),
         ("GetBrandCardExpiredTime", "大牌过期时间"),
         ("GetUserPointHistory", "积分流水"),
+        ("VipPrizes", "VIP红包配置"),
     ]:
         try:
             getattr(u, fn_name)()
         except Exception as e:
             log(f"[{label}] 异常: {e}")
+
+    # 免费开红包(合作活动 H5 通道, gwh+app_id=10): 开关默认开, 失败不影响主流程
+    if os.getenv("XC_FREE_REDPACK_ENABLE", "true").lower() != "false":
+        try:
+            u.LotterySendRedPack()
+        except Exception as e:
+            log(f"[免费开红包] 异常: {e}")
 
     # 资产汇总 (红包雨在 GetRedPack 内自动触发)
     red_packs = u.GetRedPack()
