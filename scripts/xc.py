@@ -55,6 +55,7 @@ cron: 10 8 * * *
   XC_RAIN_CLICK_NUM 红包雨抢包点击次数, 默认 19
   XC_RAIN_EVENT_ID  指定红包雨场次 id, 默认 0 自动选
   XC_FREE_REDPACK_ENABLE false=关闭免费开红包(合作活动), 默认开
+  XC_PARTNER_INTERVAL 合作活动请求间隔秒(带随机抖动), 默认 3.0
   XC_RAIN_ENABLE    false=关闭红包雨, 默认开
   XC_RAIN_AD_ENABLE false=关闭红包雨广告加奖, 默认开
 """
@@ -90,6 +91,7 @@ X_CHANNEL = os.getenv("XC_CHANNEL", "")      # x-channel, APP=机型(如VIVO); �
 PARTNER_BASE_URL = os.getenv("XC_PARTNER_BASE_URL", "https://gwh.xiaocantech.com/rpc")
 PARTNER_APP_SR = os.getenv("XC_PARTNER_APP_SR", "10")
 PARTNER_APP_ID = int(os.getenv("XC_PARTNER_APP_ID", "10"))
+PARTNER_INTERVAL = float(os.getenv("XC_PARTNER_INTERVAL", "3.0"))  # 合作活动不急, 单独较长间隔+抖动
 PARTNER_UA = os.getenv("XC_PARTNER_UA",
     "Mozilla/5.0 (Linux; Android 16; PKR110 Build/AP3A.240617.008; wv) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/138.0.7204.179 "
@@ -741,7 +743,8 @@ class XiaocanUser:
             return {}
         finally:
             if not no_delay:
-                time.sleep(self.interval)
+                # 合作活动不急: 用较长间隔 + 随机抖动, 避免恒定节奏
+                time.sleep(PARTNER_INTERVAL * (0.7 + 0.6 * random.random()))
 
     def LotterySendRedPack(self):
         """免费开红包(合作活动发红包): 抓包 code=0。有副作用, 默认不自动跑。"""
