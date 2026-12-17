@@ -55,6 +55,7 @@ cron: 10 8 * * *
   XC_RAIN_CLICK_NUM 红包雨抢包点击次数, 默认 19
   XC_RAIN_EVENT_ID  指定红包雨场次 id, 默认 0 自动选
   XC_FREE_REDPACK_ENABLE false=关闭免费开红包(合作活动), 默认开
+  XC_FREE_LOTTERY_ENABLE false=关闭每日免费开红包抽奖(day_num次,领3/9阶梯红包), 默认开
   XC_PARTNER_INTERVAL 合作活动请求间隔秒(带随机抖动), 默认 3.0
   XC_RAIN_ENABLE    false=关闭红包雨, 默认开
   XC_RAIN_AD_ENABLE false=关闭红包雨广告加奖, 默认开
@@ -759,6 +760,53 @@ class XiaocanUser:
             log(f"[免费开红包] 异常: {e}")
             return {}
 
+    # ---------- 每日免费开红包抽奖(app_id=10 通道): day_num 次免费抽, 累计领阶梯红包 ----------
+    def FreeLotteryInfo(self):
+        """app_id=10 通道查免费抽奖信息: day_num=今日剩余免费次数。"""
+        try:
+            d = self.partner_rpc("SilkwormLottery", "SilkwormLotteryMobile.LotteryInfo",
+                                 {"silk_id": self.silk_id})
+            info = d.get("lottery_info") or {}
+            return info
+        except Exception as e:
+            log(f"[免费抽奖信息] 异常: {e}")
+            return {}
+
+    def FreeLottery(self):
+        """app_id=10 通道抽一次(prize_type=1)。"""
+        try:
+            d = self.partner_rpc("SilkwormLottery", "SilkwormLotteryMobile.Lottery",
+                                 {"silk_id": self.silk_id, "prize_type": 1})
+            return d
+        except Exception as e:
+            log(f"[免费抽奖] 异常: {e}")
+            return {}
+
+    def FreeLotteryProgress(self):
+        try:
+            d = self.partner_rpc("SilkwormLottery", "SilkwormLotteryMobile.GetLotteryProgress",
+                                 {"silk_id": self.silk_id})
+            return d.get("lottery_progress") or {}
+        except Exception as e:
+            log(f"[免费抽奖进度] 异常: {e}")
+            return {}
+
+    def FreeReceiveExtra(self, step):
+        """app_id=10 通道领阶梯红包(step=1/2)。"""
+        try:
+            d = self.partner_rpc("SilkwormLottery", "SilkwormLotteryMobile.ReceiveExtraLottery",
+                                 {"silk_id": self.silk_id, "step": step})
+            prize = d.get("prize") or {}
+            st = d.get("status") or {}
+            if prize:
+                log(f"[阶梯红包] 第{step}档领到 {prize.get('name')} (值{prize.get('prize_value')})")
+            else:
+                log(f"[阶梯红包] 第{step}档: {st.get('msg', st.get('code'))}")
+            return d
+        except Exception as e:
+            log(f"[阶梯红包] 异常: {e}")
+            return {}
+
     def HasExtraBrandCardPool(self):
         return self.BrandCardRpc("VipRightsService.HasExtraBrandCardPool", {"silk_id": self.silk_id})
 
@@ -1113,10 +1161,13 @@ class XiaocanUser:
                          {"silk_id": self.silk_id})
             p = d.get("lottery_progress") or {}
             if p:
-                log(f"[抽奖进度] 首档 {p.get('first_step_count')} 二档 {p.get('second_step_count')} "
-                    f"已抽 {p.get('lottery_count')} 次"
-                    f" | 首档宝箱{'已领' if p.get('has_got_first_step_prize') else '可领'}"
-                    f" 二档宝箱{'已领' if p.get('has_got_second_step_prize') else '可领'}")
+                cnt = int(p.get("lottery_count") or 0)
+                first_need = int(p.get("first_step_count") or 0)
+                second_need = int(p.get("second_step_count") or 0)
+                first_ok = (not p.get("has_got_first_step_prize")) and first_need > 0 and cnt >= first_need
+                second_ok = (not p.get("has_got_second_step_prize")) and second_need > 0 and cnt >= second_need
+                log(f"[抽奖进度] 首档 {cnt}/{first_need} {'可领' if first_ok else ('已领' if p.get('has_got_first_step_prize') else '未达标')} "
+                    f"| 二档 {cnt}/{second_need} {'可领' if second_ok else ('已领' if p.get('has_got_second_step_prize') else '未达标')}")
             return p
         except Exception as e:
             log(f"[抽奖进度] 异常: {e}")
@@ -1238,23 +1289,42 @@ def run_account(u):
         else:
             u.GetDailyTask(t)
 
-    # 抽奖进度(首档/二档宝箱), 然后按幸运次数决定抽几次
-    try:
-        u.GetLotteryProgress()
-    except Exception as e:
-        log(f"[抽奖进度] 异常: {e}")
-    li = u.LotteryInfo()
-    lucky = int((li or {}).get("lucky_times") or 0)
-    if lucky:
-        log(f"[抽奖] 幸运次数 {lucky}, 开始抽奖")
-        for _ in range(min(lucky, 6)):
-            u.Lottery()
-    else:
-        log("[抽奖] 无抽奖次数, 跳过")
+    # 每日免费开红包抽奖(app_id=10 通道): 用 day_num(今日免费次数)把红包开完,
+    # 累计 lottery_count 达到 3/9 次后领阶梯红包(饭票/现金红包)。不走幸运抽奖 lucky_times。
+    if os.getenv("XC_FREE_LOTTERY_ENABLE", "true").lower() != "false":
+        try:
+            finfo = u.FreeLotteryInfo() or {}
+            day_num = int(finfo.get("day_num") or 0)
+            log(f"[免费开红包] 今日剩余 {day_num} 次")
+            for _ in range(min(day_num, 20)):
+                u.FreeLottery()
+            prog = u.FreeLotteryProgress() or {}
+            cnt = int(prog.get("lottery_count") or 0)
+            log(f"[免费开红包] 累计抽奖 {cnt} 次")
+            for step, need, got in (
+                (1, prog.get("first_step_count"), prog.get("has_got_first_step_prize")),
+                (2, prog.get("second_step_count"), prog.get("has_got_second_step_prize")),
+            ):
+                need_i = int(need or 0)
+                if need_i > 0 and cnt >= need_i and not got:
+                    u.FreeReceiveExtra(step)
+                else:
+                    log(f"[阶梯红包] 第{step}档跳过 (已抽 {cnt}/{need_i}, 已领={bool(got)})")
+        except Exception as e:
+            log(f"[免费开红包] 异常: {e}")
 
-    # 额外抽奖 ×2
-    for s in (1, 2):
-        u.ReceiveExtraLottery(s)
+    # 幸运抽奖(另一套, lucky_times 驱动): 保留原逻辑
+    try:
+        li = u.LotteryInfo()
+        lucky = int((li or {}).get("lucky_times") or 0)
+        if lucky:
+            log(f"[抽奖] 幸运次数 {lucky}, 开始抽奖")
+            for _ in range(min(lucky, 6)):
+                u.Lottery()
+        else:
+            log("[抽奖] 无幸运次数, 跳过")
+    except Exception as e:
+        log(f"[抽奖] 异常: {e}")
 
     # 提现 (≥1 元)
     if IS_WALLET:
