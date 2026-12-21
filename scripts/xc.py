@@ -49,7 +49,8 @@ cron: 10 8 * * *
   XC_BRAND_WAIT_MAX_MS 距开抢最大等待 ms, 默认 180000
   XC_DD_BOT_TOKEN   钉钉机器人 access_token, 不设不推送
   XC_DD_BOT_SECRET  钉钉机器人加签密钥 SEC 开头
-  XC_YB_FLASH_IDS   元宝闪购要抢的 exchange_id, 逗号分隔, 不设只看列表不兑换
+  XC_YB_FLASH_IDS   元宝闪购要抢的 exchange_id, 逗号分隔按序尝试
+                    (8:40~9:05 启动进入抢兑模式才生效; 日常流程只展示列表)
   XC_YB_NEW_LEVEL   元宝闪购等级筛选, 默认 3
   XC_YB_IS_PLUS     元宝闪购含 svip, 默认 true
   XC_RAIN_CLICK_NUM 红包雨抢包点击次数, 默认 19
@@ -113,6 +114,10 @@ BRAND_BEFORE_MS = max(0, int(os.getenv("XC_BRAND_BEFORE_MS", "300")))
 BRAND_WAIT_MAX_MS = int(os.getenv("XC_BRAND_WAIT_MAX_MS", "180000"))
 BRAND_HOUR = 9            # 大牌券每天 09:30 开抢
 BRAND_MIN = 30
+YB_FLASH_HOUR = 9         # 元宝闪购每天 09:00 开抢
+YB_FLASH_MIN = 0
+YB_FLASH_BEFORE_MS = max(0, int(os.getenv("XC_YB_FLASH_BEFORE_MS", "300")))
+YB_FLASH_WAIT_MAX_MS = int(os.getenv("XC_YB_FLASH_WAIT_MAX_MS", "180000"))
 PHONE_MIDDLE_GLOBAL = os.getenv("XC_PHONE_MIDDLE", "")
 
 # 钉钉机器人 (不设则不发)
@@ -465,9 +470,9 @@ class XiaocanUser:
                 f"价={it.get('community_silk')} left={it.get('flash_sale_stock', '?')} 开抢={start}")
         return items
 
-    def ExchangeYbGoodsV2(self, exchange_id):
+    def ExchangeYbGoodsV2(self, exchange_id, no_delay=False):
         d = self.yb_rpc("SilkwormCommunity", "SilkwormMobileCommunityService.ExchangeGoodsV2", {
-            "silk_id": self.silk_id, "exchange_id": int(exchange_id)})
+            "silk_id": self.silk_id, "exchange_id": int(exchange_id)}, no_delay=no_delay)
         st = d.get("status")
         log(f"[元宝兑换] id={exchange_id} 结果: {json.dumps(st, ensure_ascii=False)[:100] if st else d}")
         return d
@@ -486,6 +491,7 @@ class XiaocanUser:
             log(f"[元宝] 领取返回: {json.dumps(st, ensure_ascii=False)[:100]}")
             after = self.yb_rpc("ActivityTask", "ActivityTaskMobileService.UserTaskV2", {"silk_id": self.silk_id})
             log(f"[元宝] 领取后余额 {(after.get('data') or {}).get('yb_point', 0)}")
+            self._yb_balance_cache = (after.get("data") or {}).get("yb_point")
 
     def YbFlashSale(self):
         self.CollectYbPoints()
@@ -493,16 +499,41 @@ class XiaocanUser:
         ids = [int(x) for x in re.split(r"[,，\s]+", _flash_ids) if x.strip().isdigit()]
         items = self.ListYbFlashSaleExchanges()
         if not ids:
+            log("[元宝闪购] 未配置 XC_YB_FLASH_IDS, 仅展示列表")
+            return False
+        # 日常流程只查询展示; 抢兑只在抢兑模式(YbFlashSaleGrab)进行
+        log(f"[元宝闪购] 目标 {ids} 已配置, 抢兑请在 8:40~9:05 启动(cron), 日常模式不抢")
+        return False
+
+    def YbFlashSaleGrab(self):
+        """元宝闪购抢兑主流程(8:40~9:05 由 main 进入):
+        查列表 → 先查本周配额/元宝余额 → 按环境变量顺序逐档等待开抢。"""
+        self.CollectYbPoints()
+        _flash_ids = os.getenv("XC_YB_FLASH_IDS") or os.getenv("XC_YB_GOODS_ID", "")
+        ids = [int(x) for x in re.split(r"[,，\s]+", _flash_ids) if x.strip().isdigit()]
+        items = self.ListYbFlashSaleExchanges()
+        if not ids:
             log("[元宝闪购] 未配置 XC_YB_FLASH_IDS, 仅展示列表不兑换")
-            return
-        wait_max = float(os.getenv("XC_YB_FLASH_WAIT_MAX_MS", "180000")) / 1000
-        before = float(os.getenv("XC_YB_FLASH_BEFORE_MS", "300")) / 1000
+            return False
+        wait_max = YB_FLASH_WAIT_MAX_MS / 1000
+        before = YB_FLASH_BEFORE_MS / 1000
         attempts = max(1, int(os.getenv("XC_YB_FLASH_ATTEMPTS", "10")))
         interval = float(os.getenv("XC_YB_FLASH_INTERVAL_MS", "100")) / 1000
+        saved = self.interval
+        self.interval = 0            # 抢兑窗口内零间隔(实例级), 结束恢复
+        got = False
         for eid in ids:
             item = next((x for x in items if int(x.get("exchange_id") or 0) == eid), None)
             if not item:
                 log(f"[闪购] id={eid} 不在列表中")
+                continue
+            # 先查后抢(小程序对齐): 本周已兑过 / 元宝不足 直接跳下一档, 不发无效请求
+            if item.get("quota_limit_reach"):
+                log(f"[闪购] id={eid} {item.get('goods_name')} 本周已兑过(配额满), 跳过")
+                continue
+            need = int(item.get("community_silk") or 0)
+            if self._yb_balance_cache is not None and self._yb_balance_cache < need:
+                log(f"[闪购] id={eid} 元宝不足({self._yb_balance_cache} < {need}), 跳过")
                 continue
             start = item.get("flash_sale_start_at") or 0
             end = item.get("flash_sale_end_at") or 0
@@ -518,18 +549,26 @@ class XiaocanUser:
             if delay > 0:
                 log(f"[闪购] id={eid} 等待 {delay:.1f}s 后提交")
                 time.sleep(delay)
-            got = False
             for att in range(1, attempts + 1):
-                d = self.ExchangeYbGoodsV2(eid)
+                d = self.ExchangeYbGoodsV2(eid, no_delay=True)
                 if (d.get("status") or {}).get("code") == 0:
                     log(f"[闪购] id={eid} 第{att}次提交成功!")
                     got = True
+                    break
+                code = (d.get("status") or {}).get("code")
+                if code == 7:
+                    log(f"[闪购] id={eid} 本周配额已满, 停止该档, 尝试下一档")
+                    break
+                if code == 24:
+                    log(f"[闪购] id={eid} 今日已兑完, 停止该档, 尝试下一档")
                     break
                 if att < attempts:
                     time.sleep(interval)
             if not got:
                 # 慢响应兜底: 全部未确认成功时查一次实际到账再下结论
                 self._verify_yb_exchange(eid, item)
+        self.interval = saved
+        return got
 
     def _verify_yb_exchange(self, eid, item):
         """连发全部未确认成功后, 查元宝余额变化判断是否慢响应成功。"""
@@ -1247,11 +1286,12 @@ def run_account(u):
     except Exception as e:
         log(f"[签到状态] 异常: {e}")
     u.OpenBox()
-    # 领渠道礼包(小程序有此效益动作, APP 对齐)
-    try:
-        u.TakeGift()
-    except Exception as e:
-        log(f"[礼包] 异常: {e}")
+    # 领渠道礼包(小程序有此效益动作, APP 对齐); 8:40~9:05 抢兑窗口内跳过(会挤掉开抢等待)
+    if not (BRAND_ENABLE and 520 <= time.localtime().tm_hour * 60 + time.localtime().tm_min <= 545):
+        try:
+            u.TakeGift()
+        except Exception as e:
+            log(f"[礼包] 异常: {e}")
     u.YbFlashSale()
     # 元宝抽奖: 任务存在且元宝够才抽(与小程序一致)
     try:
@@ -1370,11 +1410,40 @@ def main():
     accounts = env_data()
     log(f"共 {len(accounts)} 个账号")
 
-    # 抢兑模式判定(与 xc_mini 一致): 9:05 ~ 9:35 启动 → 只抢大牌券
-    # (元宝闪购走日常流程里的 YbFlashSale, 由 XC_YB_FLASH_IDS 控制)
+    # 抢兑模式判定(与 xc_mini 一致):
+    #   8:40 ~ 9:05 启动 → 抢元宝闪购(先查配额/余额, 按 XC_YB_FLASH_IDS 顺序逐档)
+    #   9:05 ~ 9:35 启动 → 抢大牌券
     now_lt = time.localtime()
     now_minutes = now_lt.tm_hour * 60 + now_lt.tm_min
-    if BRAND_ENABLE and 545 < now_minutes <= 575:
+    grab_mode = False
+    grab_target = None
+    if BRAND_ENABLE:
+        if 520 <= now_minutes <= 545:
+            grab_mode = True
+            grab_target = "yb"
+        elif 545 < now_minutes <= 575:
+            grab_mode = True
+            grab_target = "brand"
+    if grab_mode and grab_target == "yb":
+        goods = os.getenv("XC_YB_FLASH_IDS") or os.getenv("XC_YB_GOODS_ID", "")
+        log(f"⏰ [抢兑模式] 目标: 元宝闪购 (开抢 {YB_FLASH_HOUR:02d}:{YB_FLASH_MIN:02d}, 商品 {goods})")
+        ok = 0
+        for i, acc in enumerate(accounts, 1):
+            try:
+                u = XiaocanUser(acc, i)
+                info = u.GetUserInfo()
+                if not u.ck_status:
+                    continue
+                log(f"\n-------------账号{u.index} [抢元宝闪购]-------------")
+                log(f"[INFO] 「{info.get('nickname', u.userName)}」登录成功!")
+                if u.YbFlashSaleGrab():
+                    ok += 1
+            except Exception as e:
+                log(f"[账号{i}] 抢兑异常: {e}")
+        log(f"\n共{len(accounts)}账号抢元宝闪购结束, 成功{ok}个")
+        dingtalk_send(f"{SCRIPT_NAME} 元宝闪购抢兑结束\n\n" + "\n".join(NOTIFY))
+        return
+    if grab_mode and grab_target == "brand":
         log(f"⏰ [抢兑模式] 目标: 大牌券 (开抢 {BRAND_HOUR:02d}:{BRAND_MIN:02d})")
         ok = 0
         for i, acc in enumerate(accounts, 1):
