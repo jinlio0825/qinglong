@@ -1,5 +1,9 @@
 ﻿#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+#
+# cron "15 8 * * *" oppo_store.py
+# new Env('OPPO 商城积分任务');
+#
 """
 OPPO 商城积分任务自动化（青龙面板脚本）
 
