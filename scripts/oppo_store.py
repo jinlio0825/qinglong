@@ -189,12 +189,16 @@ def reserve_materials(h, goods_activity_id, jimu_activity_id="11510"):
 
 
 def try_receive_award(h, task_id, log, name):
-    """领奖 + 日志"""
-    award = receive_award(h, task_id)
-    if award.get("code") == 200 and (award.get("data") or {}).get("receiveStatus"):
-        val = award["data"].get("awardValue", "?")
-        log(f"✅ [{name}] +{val} 积分")
-        return True
+    """领奖 + 日志；首次失败等 10 秒重试一次（服务端计数落库有延迟）"""
+    for attempt in (1, 2):
+        award = receive_award(h, task_id)
+        if award.get("code") == 200 and (award.get("data") or {}).get("receiveStatus"):
+            val = award["data"].get("awardValue", "?")
+            suffix = "（重试成功）" if attempt == 2 else ""
+            log(f"✅ [{name}] +{val} 积分{suffix}")
+            return True
+        if attempt == 1:
+            sleep(10)
     log(f"⚠️ [{name}] 领奖失败: {get_msg(award)}")
     return False
 
@@ -218,7 +222,6 @@ def run_account(token: str, device: dict, label: str) -> str:
         log("❌ Cookie 已失效或登录失败")
         return "\n".join(logs)
     log(f"✅ 登录成功 | 昵称: {data.get('userNickName', '?')} | 当前积分: {data.get('amount', '?')}")
-    start_credit = data.get("amount") or 0
 
     # 2. 签到（动态发现活动 ID，失败回落内置）
     sign_activity_id = discover_sign_activity(h) or SIGN_ACTIVITY_ID_FALLBACK
@@ -236,6 +239,10 @@ def run_account(token: str, device: dict, label: str) -> str:
                 log(f"⚠️ 签到失败: {get_msg(sr)}")
     else:
         log("⚠️ 获取签到详情失败")
+
+    # 签到奖励立即入账，基线取签到后的值，避免汇总误算
+    credit_after_sign = query_credit(h)
+    start_credit = (credit_after_sign.get("data") or {}).get("amount") or 0
 
     # 3. 任务列表
     tasks = query_task_list(h)
