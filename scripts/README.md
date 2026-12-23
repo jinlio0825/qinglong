@@ -19,6 +19,7 @@
 | `xc.py` | `XCBWC_DATA`：当前账号 JSON 数组；恢复自归档，未实跑验证，不自动启用 |
 | `checkIn_Quark.py` | `COOKIE_QUARK` |
 | `pojie52.py` | `PJ52_COOKIE`，按需提供 `PJ52_TOKEN` |
+| `gityx_checkin.py` | `GITYX_COOKIE`：Git游戏登录后的 Cookie，每行一个账号 |
 | `rainyun_new.py` | `RAINYUN_USER` / `RAINYUN_PASS`，或 `RAINYUN_CONFIG` 私有配置文件；不再提供内置账号 |
 | `kuwo_music.py` | 账号配置见脚本；通知接收方通过 `PUSH_PLUS_TOKEN` 指定，未配置则跳过推送 |
 
