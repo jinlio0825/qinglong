@@ -23,6 +23,14 @@ const API = 'https://api.v2.rainyun.com';
 const ORIGIN = 'https://app.rainyun.com';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const TASK_NAME = '每日签到';
+const BIND_NOTICE = '签到前需在账号设置完成绑定';
+function needsBinding(text) {
+  return /(?:^|[^无不])需(?:要|完成)?绑定|请先绑定|未绑定(?:手机|微信).{0,8}(?:无法|不能|不可)签到/.test(text || '');
+}
+function readBalance(data) {
+  const value = data && data.Points;
+  return /^\d+$/.test(String(value)) && Number.isSafeInteger(Number(value)) ? Number(value) : undefined;
+}
 const TMP = path.join(os.homedir() || '/tmp', '.ry_signin');
 
 const C = { r: '\x1b[31m', g: '\x1b[32m', y: '\x1b[33m', b: '\x1b[36m', d: '\x1b[90m', x: '\x1b[0m' };
@@ -233,12 +241,14 @@ async function browserSignin() {
     dbg('签到卡片：' + JSON.stringify(st));
     if (!st.found) return { done: false, reason: '页面上找不到「每日签到」卡片', points: await page.evaluate(inPagePoints) };
     if (st.done) return { done: true, already: true, modal: st.text, points: await page.evaluate(inPagePoints) };
+    if (needsBinding(st.text)) return { done: false, reason: BIND_NOTICE };
     if (!st.badge) return { done: false, reason: '卡片存在但无可点按钮：' + String(st.text || ''), points: await page.evaluate(inPagePoints) };
 
     dbg('点击「' + st.badge[2] + '」');
     await page.mouse.click(st.badge[0], st.badge[1]);
     await sleep(3500);
 
+    if (needsBinding(await page.evaluate(inPageModalText))) return { done: false, reason: BIND_NOTICE };
     const opt = await page.evaluate(inPageRewardOption, REWARD);
     if (!opt) {
       const modal = await page.evaluate(inPageModalText);
@@ -268,6 +278,7 @@ async function browserSignin() {
       await sleep(2000);
       const modal = await page.evaluate(inPageModalText);
       if (modal && modal !== last) { dbg('弹窗：' + modal.slice(0, 90)); last = modal; }
+      if (needsBinding(modal)) return { done: false, reason: BIND_NOTICE };
       if (/今日已签到|已领取|明天再来/.test(modal)) {
         return { done: true, modal: modal, points: await page.evaluate(inPagePoints), submitBodies: submitBodies };
       }
@@ -318,46 +329,46 @@ async function runAccount(acc, idx) {
   const meR = await apiMe();
   const me = meR && Number(meR.code) === 200 ? meR.data : null;
   if (!me) return { label, status: 'fail', reason: '取用户信息失败' };
-  const before = Number(me.Points || 0);
-  info('用户 ' + (me.Name || '') + ' · ID ' + (me.ID || '') + ' · 积分 ' + before);
+  const before = readBalance(me);
+  info(before === undefined ? '积分未读取' : '积分 ' + before);
 
   const tR = await apiTasks();
   const tasks = tR && Number(tR.code) === 200 ? (tR.data || []) : null;
-  if (!tasks) return { label, status: 'fail', reason: '任务列表获取失败' };
-  const task = tasks.filter((t) => (t.Name || t.TaskName || '') === TASK_NAME)[0]
-    || tasks.filter((t) => String(t.Name || t.TaskName || '').indexOf('签到') >= 0)[0];
+  if (needsBinding(tR?.message)) return { label, status: 'fail', reason: BIND_NOTICE };
+  if (!Array.isArray(tasks)) return { label, status: 'fail', reason: '任务列表获取失败' };
+  const task = tasks.find(t => (t?.Name || t?.TaskName) === TASK_NAME);
   if (!task) return { label, status: 'fail', reason: '未找到每日签到任务' };
 
   const force = String(env('rainyun_debug', '')) === 'force';
   if (Number(task.Status) === 2 && !force) {
     ok('今日已签到（Status=2），跳过');
-    return { label, status: 'done', points: before };
+    return { label, status: 'done', points: before, reason: before === undefined ? '已签到，积分未读取' : '' };
   }
+  if ([task.StatusText, task.Message, task.Badge].some(needsBinding)) {
+    return { label, status: 'fail', reason: BIND_NOTICE };
+  }
+  if (!['0', '1', '2'].includes(String(task.Status))) return { label, status: 'fail', reason: '每日签到状态不明' };
 
   info('进入签到流程（Cap.js 人机验证自动完成）');
   const res = await browserSignin();
   dbg('UI 结果：' + JSON.stringify({ done: res.done, already: !!res.already, points: res.points, reason: res.reason }));
-  if (res.submitBodies && res.submitBodies.length) dbg('提交体：' + res.submitBodies[0].slice(0, 240));
 
   if (!res.done) return { label, status: 'fail', reason: res.reason || '签到未完成', before };
 
   // 回读确认
-  const me2R = await apiMe();
-  const after = me2R && Number(me2R.code) === 200 ? Number(me2R.data.Points || 0) : before;
-  const t2R = await apiTasks();
-  const t2 = t2R && Number(t2R.code) === 200 ? t2R.data || [] : [];
-  const st2 = Number((t2.filter((t) => (t.Name || '') === TASK_NAME)[0] || {}).Status);
-  const gained = after - before;
-
-  if (res.already) {
-    ok('今日已签到（页面确认）· 当前 ' + after + ' 分');
-    return { label, status: 'done', points: after };
+  const me2R = await apiMe().catch(() => null);
+  const after = Number(me2R?.code) === 200 ? readBalance(me2R.data) : undefined;
+  const t2R = await apiTasks().catch(() => null);
+  const tasksAfter = Number(t2R?.code) === 200 && Array.isArray(t2R.data) ? t2R.data : [];
+  const signed = tasksAfter.some(t => (t?.Name || t?.TaskName) === TASK_NAME && Number(t.Status) === 2);
+  const delta = after !== undefined && before !== undefined ? after - before : undefined;
+  if (!signed && !res.already && !/今日已签到|已领取|明天再来/.test(res.modal || '')) {
+    return { label, status: 'fail', points: after, reason: '签到状态待确认，请先核对任务列表' };
   }
-  if (st2 === 2 || gained > 0) {
-    ok('签到成功' + (gained > 0 ? ' +' + gained + ' 分' : '') + ' · 当前 ' + after);
-    return { label, status: 'ok', before, points: after, gained };
-  }
-  return { label, status: 'ok', before, points: after, gained, reason: 'UI 已完成，积分未变化（可能选了抽奖券）' };
+  const reason = after === undefined ? '已确认签到，积分未读取'
+    : !signed ? '页面已确认，任务状态待核实' : delta === 0 ? '已签到，积分未变化' : '';
+  return { label, status: res.already ? 'done' : 'ok', before, points: after,
+    gained: delta > 0 ? delta : undefined, reason };
 }
 
 async function main() {
@@ -408,4 +419,5 @@ async function main() {
   process.exit(failN > 0 && okN === 0 && doneN === 0 ? 1 : 0);
 }
 
-main().catch(function (e) { err('脚本异常：' + ((e && e.stack) || e)); process.exit(1); });
+if (require.main === module) main().catch(function (e) { err('脚本异常：' + ((e && e.stack) || e)); process.exit(1); });
+module.exports = { needsBinding, readBalance };

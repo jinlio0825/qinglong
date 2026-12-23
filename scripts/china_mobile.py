@@ -1966,54 +1966,84 @@ class YP:
         else:
             print("-获取游戏信息失败")
 
+    def extra_cloud_rewards(self):
+        # 新活动位于独立会员接口。只读翻倍数量，复活卡相关操作按账号显式开启。
+        base = 'https://mrp.mcloud.139.com/ycloud/signin/page/'
+
+        def query(path, method='GET'):
+            try:
+                response = self.session.request(method, base + path, headers=self.build_market_headers(),
+                    cookies=dict(self.market_cookies), json={} if method == 'POST' else None,
+                    allow_redirects=False, timeout=(6, 15))
+                data = response.json() if response.status_code == 200 else None
+                if isinstance(data, dict) and data.get('code') == 0 and isinstance(data.get('result'), dict):
+                    return data['result']
+            except (requests.RequestException, ValueError):
+                pass
+            return {}
+
+        amount = query('multiple').get('cloudCount')
+        if str(amount).isdecimal():
+            self.log(f'-签到翻倍：可领 {amount} 云朵（仅查询）')
+        else:
+            self.log('-签到翻倍：未查到可领数量')
+        enabled = os.getenv('MCLOUD_REVIVAL_ACCOUNTS', '').splitlines()
+        if str(self.account) in {v.strip() for v in enabled if v.strip()}:
+            reward = query('receiveRevivalReward', 'POST').get('rewardClouds')
+            if str(reward).isdecimal():
+                self.log(f'-复活卡奖励回执：{reward} 云朵')
+            else:
+                self.log('-复活卡奖励未确认，不重复请求')
+
+    def cloud_balance(self):
+        data = self.request_market_json(f'{self.market_base_url}/market/signin/page/infoV3',
+                                        params={'client': 'app'}, retries=2)
+        if not isinstance(data, dict) or data.get('code') != 0:
+            return None
+        result = data.get('result')
+        if not isinstance(result, dict):
+            return None
+        values = (result.get('toReceive'), result.get('total'))
+        if all(str(v).isdecimal() and len(str(v)) <= 18 for v in values):
+            return tuple(map(int, values))
+        return None
+
+    def collect_clouds(self):
+        balance = self.cloud_balance()
+        if balance is None:
+            self.log('-云朵查询失败，跳过领取')
+            return '未知'
+        pending, total = balance
+        for _ in range(2):
+            if not pending:
+                break
+            receipt = self.request_json(f'{self.market_base_url}/market/signin/page/receiveV2',
+                params={'client': 'app'}, headers=self.build_receive_headers(),
+                cookies=dict(self.market_cookies), retries=1)
+            latest = self.cloud_balance()
+            if latest is None:
+                self.log('-云朵已提交，余额待核实，本轮不重试')
+                return '未知'
+            left, current = latest
+            delta = current - total
+            self.log(f'-余额变动 {delta:+d}，待领取 {left} 云朵')
+            total = current
+            if (not isinstance(receipt, dict) or type(receipt.get('code')) is not int
+                    or receipt['code'] != 0 or delta < pending):
+                self.log('-本次领取未完整确认，停止补领')
+                break
+            if left and left == pending:
+                self.log('-待领取数量未更新，避免重复提交')
+                break
+            pending = left
+        return total
+
     @catch_errors
     def receive(self):
         prize_url = f"https://caiyun.feixin.10086.cn/market/prizeApi/checkPrize/getUserPrizeLogPage?currPage=1&pageSize=15&_={self.timestamp}"
         self.prepare_signin_center_session(for_receive = True)
-        info_data = self.request_market_json(f'{self.market_base_url}/market/signin/page/infoV3',
-                                             params = {'client': 'app'})
-        if not info_data:
-            self.log('查询云朵失败: 接口无响应')
-            return
-        if info_data.get('code') != 0:
-            self.log(f"查询云朵失败: {info_data.get('msg', '未知错误')}")
-            return
-        info_result = info_data.get('result', {})
-        pending_amount = info_result.get('toReceive', 0)
-        total_amount = info_result.get('total', '')
-        if pending_amount:
-            receive_headers = self.build_receive_headers()
-            receive_cookies = dict(self.market_cookies)
-            receive_data = self.request_json(f'{self.market_base_url}/market/signin/page/receiveV2',
-                                             params = {'client': 'app'},
-                                             headers = receive_headers,
-                                             cookies = receive_cookies)
-            if not receive_data:
-                self.log('领取云朵失败: 接口无响应')
-                self.log(f'-当前待领取:{pending_amount}云朵')
-            elif receive_data.get('code') == 0:
-                receive_result = receive_data.get('result', {})
-                self.log(f'-领取云朵:{receive_result.get("receive", pending_amount)}云朵')
-                total_amount = receive_result.get('total', total_amount)
-            else:
-                latest_info_data = self.request_market_json(f'{self.market_base_url}/market/signin/page/infoV3',
-                                                            params = {'client': 'app'})
-                latest_result = latest_info_data.get('result', {}) if latest_info_data and latest_info_data.get('code') == 0 else {}
-                latest_pending = latest_result.get('toReceive', pending_amount)
-                latest_total = latest_result.get('total', total_amount)
-                pending_delta = pending_amount - latest_pending if isinstance(pending_amount, int) and isinstance(latest_pending, int) else 0
-                total_delta = latest_total - total_amount if isinstance(total_amount, int) and isinstance(latest_total, int) else 0
-                claimed_amount = total_delta or pending_delta or (pending_amount if latest_pending == 0 else 0)
-                if claimed_amount > 0:
-                    self.log(f'-领取云朵:{claimed_amount}云朵')
-                    total_amount = latest_total
-                else:
-                    self.log(f"领取云朵失败: {receive_data.get('msg', '未知错误')}")
-                    if receive_data.get('code') in (614, 615) and not get_env_device_id() and not get_device_id(self.account):
-                        self.log('-请检查变量中 deviceId 是否正确')
-                    self.log(f'-当前待领取:{pending_amount}云朵')
-        else:
-            self.log('-当前待领取:0云朵')
+        self.extra_cloud_rewards()
+        total_amount = self.collect_clouds()
         self.sleep()
         prize_data = self.request_json(prize_url, headers = self.jwtHeaders, cookies = self.cookies) or {}
         result = prize_data.get('result', {}).get('result') or []

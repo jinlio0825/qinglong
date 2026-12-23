@@ -35,7 +35,10 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+
+BEIJING = timezone(timedelta(hours=8))
 
 
 DEFAULT_DOMAIN = "glados.rocks"
@@ -77,13 +80,6 @@ def get_cookies():
     return accounts
 
 
-def mask_cookie(cookie):
-    """日志里只显示 cookie 头尾，避免完整泄露。"""
-    if len(cookie) <= 16:
-        return "<已设置>"
-    return cookie[:12] + "..." + cookie[-6:]
-
-
 def mask_email(email):
     if not email or "@" not in email:
         return email or ""
@@ -123,7 +119,6 @@ def request(method, path, cookie, payload=None, retries=3):
         "Accept": "application/json, text/plain, */*",
         "Referer": "https://{}/console/checkin".format(domain),
         "Origin": "https://{}".format(domain),
-        "Cookie": cookie,
     }
     data = None
     if payload is not None:
@@ -133,6 +128,7 @@ def request(method, path, cookie, payload=None, retries=3):
     last_err = None
     for attempt in range(1, retries + 1):
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        req.add_unredirected_header("Cookie", cookie)
         try:
             with urllib.request.urlopen(req, timeout=25) as resp:
                 return resp.status, resp.read().decode("utf-8", errors="replace")
@@ -169,18 +165,18 @@ def fetch_status(cookie):
     """GET /api/user/status：返回 (state, status_data, raw_text)"""
     http_code, text = request("GET", "/user/status", cookie)
     data = parse_json(text)
-    if data is None:
+    if not isinstance(data, dict) or http_code != 200:
         return "parse_error", None, text
     code = data.get("code")
     if code == -2:
         return "login_expired", None, text
-    if code == 0:
+    if code == 0 and isinstance(data.get("data"), dict):
         return "ok", data.get("data") or {}, text
     return "failed", None, text
 
 
 def ts_to_date(value):
-    """兼容数字时间戳与 ISO 字符串，转成本地日期 YYYY-MM-DD。"""
+    """兼容数字时间戳与 ISO 字符串，转成北京时间日期 YYYY-MM-DD。"""
     if value is None:
         return ""
     if isinstance(value, (int, float)):
@@ -188,7 +184,7 @@ def ts_to_date(value):
         if ts > 1e12:
             ts /= 1000.0
         try:
-            return time.strftime("%Y-%m-%d", time.localtime(ts))
+            return datetime.fromtimestamp(ts, BEIJING).date().isoformat()
         except (ValueError, OverflowError, OSError):
             return ""
     if isinstance(value, str):
@@ -198,28 +194,57 @@ def ts_to_date(value):
         try:
             dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
             if dt.tzinfo is not None:
-                dt = dt.astimezone()
+                dt = dt.astimezone(BEIJING)
             return dt.strftime("%Y-%m-%d")
         except ValueError:
             return ""
     return ""
 
 
-def find_today_checkin(history):
-    """在 points 流水中找今天是否已有 checkin 记录。"""
-    today = datetime.now().strftime("%Y-%m-%d")
-    for item in history or []:
-        business = str(item.get("business") or "")
-        if "checkin" not in business.lower():
+def ledger_status(history):
+    """同日只要有签到扣分，优先告警，不用其他入账抵消。"""
+    if not isinstance(history, list):
+        return "pending", None
+    today = datetime.now(BEIJING).date().isoformat()
+    status, credit = "ready", None
+    for item in history:
+        if not isinstance(item, dict):
+            status = "pending"
             continue
-        # 服务端返回的 detail 就是 YYYY-MM-DD，优先用它判断；
-        # 部分接口/历史版本可能没有 detail，再用 time 换算本地日期兜底。
-        detail = str(item.get("detail") or "")
-        if detail[:10] == today:
-            return item
-        if ts_to_date(item.get("time")) == today:
-            return item
-    return None
+        label = str(item.get("business")).strip().lower()
+        if label not in {"system:checkin", "checkin", "check_in", "check-in"}:
+            continue
+        day = ts_to_date(item.get("detail")) or ts_to_date(item.get("time"))
+        if not day:
+            status = "pending"
+            continue
+        if day != today:
+            continue
+        status = "pending"
+        try:
+            change = Decimal(str(item.get("change")))
+        except InvalidOperation:
+            continue
+        if not change.is_finite():
+            continue
+        if change < 0:
+            return "debit", item
+        if change > 0:
+            credit = item
+    return ("credited", credit) if credit else (status, None)
+
+
+def ledger_result(base, points, submitted=False):
+    status, entry = ledger_status(points.get("history"))
+    result = dict(base, points=points.get("points"), streak=points.get("streak"), already=False)
+    if status == "debit":
+        return dict(result, ok=False, type="debit", reason="今日签到流水有扣分，请核对账户，暂停重复提交")
+    if status == "credited":
+        return dict(result, ok=True, type="success" if submitted else "already",
+                    already=not submitted, today_change=entry["change"], reason="今日签到正积分流水已确认")
+    if submitted or status == "pending":
+        return dict(result, ok=False, type="pending", reason="未确认签到入账，请先复查流水，不要重复提交")
+    return dict(result, ok=True, type="ready")
 
 
 def query_account(cookie):
@@ -238,7 +263,7 @@ def query_account(cookie):
         return dict(base, ok=False, type="cookie_expired",
                     reason="Cookie 已失效/登录过期（code=-2），请重新获取 Cookie")
     if state != "ok":
-        log("状态接口异常：HTTP/body -> {}".format(raw[:300]))
+        log("状态接口异常，跳过本次提交")
         return dict(base, ok=False, type="api_error", reason="状态接口异常")
 
     email = status_data.get("email") or ""
@@ -252,96 +277,38 @@ def query_account(cookie):
 
     http_code, text = request("GET", "/user/points", cookie)
     points = parse_json(text)
-    if points is None or points.get("code") != 0:
-        log("积分接口异常：HTTP {} / body -> {}".format(http_code, (text or "")[:300]))
+    if http_code != 200 or not isinstance(points, dict) or points.get("code") != 0:
+        log("积分接口异常：HTTP {}".format(http_code))
         return dict(base, ok=False, type="api_error", reason="积分接口异常",
                     email=email_masked, left_days=left_days)
 
-    current = points.get("points")
-    streak = points.get("streak")
-    history = points.get("history") or []
-    today_item = find_today_checkin(history)
-    log("当前积分：{}，连续签到：{}".format(current, streak))
-    if today_item:
-        log("今天已签到：{}，变动 {}，签到后余额 {}。".format(
-            today_item.get("business"),
-            today_item.get("change"),
-            today_item.get("balance"),
-        ))
-        return dict(base, ok=True, type="already", already=True, points=current,
-                    streak=streak, email=email_masked, left_days=left_days,
-                    today_change=today_item.get("change"))
-    log("今天尚未签到，脚本可用 checkin 模式执行签到。")
-    return dict(base, ok=True, type="ready", already=False, points=current,
-                streak=streak, email=email_masked, left_days=left_days)
+    return ledger_result(dict(base, email=email_masked, left_days=left_days), points)
 
 
 def do_checkin(cookie):
-    """先做一次只读状态/积分确认，再调用签到接口。"""
     result = query_account(cookie)
-    if not result.get("ok"):
+    if result.get("type") != "ready":
         return result
-    if result.get("already"):
-        result["reason"] = "今日已签到，无需重复签到"
-        result["type"] = "already"
-        return result
-
-    domain = get_domain()
-    log("调用签到接口 POST /api/user/checkin ...")
-    http_code, text = request(
-        "POST",
-        "/user/checkin",
-        cookie,
-        payload={"token": domain},
-        retries=2,
-    )
-    resp = parse_json(text)
-    if resp is None:
-        log("签到接口返回非 JSON：HTTP {} / body -> {}".format(http_code, (text or "")[:400]))
-        return dict(result, ok=False, type="checkin_failed", reason="签到接口返回异常")
-
-    code = resp.get("code")
-    message = str(resp.get("message") or "")
-    log("接口响应 code={} message={}".format(code, message))
-
-    if code == 0:
-        log("签到成功！")
-        msg = "签到成功"
-    else:
-        lowered = message.lower()
-        if ("already" in lowered) or ("repeat" in lowered) or ("已签到" in message) or ("重复" in message):
-            log("今日已签到（服务端返回）。")
-            return dict(result, ok=True, type="already", already=True,
-                        reason=message or "今日已签到（服务端返回）")
-        log("签到失败。")
-        return dict(result, ok=False, type="checkin_failed",
-                    reason=message or ("code=" + str(code)))
-
-    # 接口响应里的 points 是“本次获得的积分”，不是余额；
-    # 重新读取 /user/points 拿实时积分，并确认流水里已出现今天的签到记录。
-    reward = resp.get("points")
-    points = reward
-    streak = resp.get("streak")
-    log("本次获得积分：{}".format(reward))
+    # 写请求超时也可能已经受理，只复查流水，不自动重发。
+    rejected = False
     try:
-        _, points_text = request("GET", "/user/points", cookie, retries=2)
-        points_data = parse_json(points_text)
-        if points_data and points_data.get("code") == 0:
-            points = points_data.get("points")
-            streak = points_data.get("streak") or streak
-            today_item = find_today_checkin(points_data.get("history") or [])
-            log("签到后实时积分：{}，连续签到：{}".format(points, streak))
-            if today_item:
-                log("积分流水确认：{}（{}），变动 {}".format(
-                    today_item.get("business"),
-                    today_item.get("detail"),
-                    today_item.get("change"),
-                ))
-    except Exception as e:
-        log("刷新积分失败（不影响签到结果）：{}".format(e))
-    return dict(result, ok=True, type="success", already=False,
-                reward=reward, points=points, streak=streak,
-                message=message or msg)
+        http, text = request("POST", "/user/checkin", cookie, payload={"token": get_domain()}, retries=1)
+        resp = parse_json(text)
+        if isinstance(resp, dict) and http == 200 and resp.get("code") not in (None, 0):
+            rejected = not re.search(r"already|repeat|已签到|重复", str(resp.get("message")), re.I)
+    except RuntimeError:
+        log("提交结果未知，改为只读核对")
+    try:
+        http, text = request("GET", "/user/points", cookie, retries=2)
+        points = parse_json(text)
+    except RuntimeError:
+        points = None
+    if not isinstance(points, dict) or http != 200 or points.get("code") != 0:
+        return ledger_result(result, {}, submitted=True)
+    checked = ledger_result(result, points, submitted=True)
+    if rejected and checked["type"] == "pending":
+        checked.update(type="checkin_failed", reason="签到被拒绝，未确认入账")
+    return checked
 
 
 def ql_notify(title, content):
@@ -393,7 +360,13 @@ def build_report(mode, results):
         lines.append("【{}】".format(account))
 
         rtype = result.get("type")
-        if rtype == "cookie_expired":
+        if not result.get("ok") and not rtype:
+            lines.append("结果：请求异常，待核实")
+        elif rtype == "debit":
+            lines.append("结果：⚠️ 签到扣分")
+        elif rtype == "pending":
+            lines.append("结果：⏳ 入账待确认")
+        elif rtype == "cookie_expired":
             lines.append("结果：❌ Cookie 已失效")
             lines.append("Cookie 状态：❌ 已过期/登录失效")
         elif rtype == "checkin_failed":
@@ -412,8 +385,8 @@ def build_report(mode, results):
             lines.append("结果：✅ 查询正常")
             lines.append("Cookie 状态：✔ 有效")
 
-        if result.get("reward") is not None:
-            lines.append("获得积分：+{}".format(result["reward"]))
+        if result.get("today_change") is not None:
+            lines.append("签到入账记录：{}".format(result["today_change"]))
         if result.get("points") is not None:
             lines.append("当前积分：{}".format(result["points"]))
         if result.get("streak") is not None:
@@ -481,7 +454,7 @@ def main():
     summary = []
     all_ok = True
     for index, cookie in enumerate(accounts, start=1):
-        log("======== 账号 {}/{} cookie={} ========".format(index, len(accounts), mask_cookie(cookie)))
+        log("======== 账号 {}/{} ========".format(index, len(accounts)))
         try:
             res = query_account(cookie) if mode == "status" else do_checkin(cookie)
         except Exception as e:

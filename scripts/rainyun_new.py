@@ -1748,6 +1748,10 @@ class OCRExpertSolver(CaptchaSolver):
 # 签到主流程
 # ============================================================
 
+def needs_binding(text):
+    return bool(re.search(r"(?<!无)(?<!不)需(?:要|完成)?绑定|请先绑定|未绑定(?:手机|微信).{0,8}(?:无法|不能|不可)签到", str(text)))
+
+
 class RainyunSigner:
     def __init__(self, username: str, password: str, withdraw_enabled: bool = True, proxies: Optional[Dict[str, str]] = None):
         self.username = username
@@ -1825,33 +1829,45 @@ class RainyunSigner:
 
     # ---------- 签到状态 ----------
 
-    def check_sign_status(self) -> bool:
+    def check_sign_status(self) -> Optional[bool]:
         """检查今日签到状态"""
         log("\n📊 检查签到状态...")
         result = self.sess.get("/user/reward/tasks")
-        if not result:
-            log("  ❌ 查询失败")
-            return False
-
-        tasks = result.get("data", [])
-        for task in tasks:
-            if task.get("Name") == "每日签到" and task.get("Status") == 2:
-                log("  ✅ 今日已签到")
-                return True
-
-        log("  📌 今日未签到")
-        return False
+        self.sign_issue = "未确认每日签到状态，本轮不提交"
+        if isinstance(result, dict):
+            if needs_binding(result.get("message")):
+                self.sign_issue = "签到前需在账号设置完成绑定"
+            elif str(result.get("code")) == "200" and isinstance(result.get("data"), list):
+                for task in result["data"]:
+                    if not isinstance(task, dict) or (task.get("Name") or task.get("TaskName")) != "每日签到":
+                        continue
+                    if str(task.get("Status")) == "2":
+                        log("  ✅ 今日已签到")
+                        return True
+                    if any(needs_binding(task.get(k)) for k in ("StatusText", "Message", "Badge")):
+                        self.sign_issue = "签到前需在账号设置完成绑定"
+                    elif str(task.get("Status")) in ("0", "1"):
+                        log("  📌 今日未签到")
+                        return False
+                    break
+        log(self.sign_issue)
+        return None
 
     # ---------- 积分查询 ----------
 
-    def get_points(self) -> int:
+    def get_points(self) -> Optional[int]:
         """获取当前积分"""
         result = self.sess.get("/user/")
-        if result and result.get("code") == 200:
-            points = result.get("data", {}).get("Points", 0)
+        if isinstance(result, dict) and str(result.get("code")) == "200" and isinstance(result.get("data"), dict):
+            points = result["data"].get("Points")
+            if not str(points).isdecimal() or len(str(points)) > 18:
+                log("  积分未读取")
+                return None
+            points = int(points)
             log(f"  💰 当前积分: {points}（约 ¥{points/2000:.2f}）")
             return points
-        return 0
+        log("  积分未读取")
+        return None
 
     # ---------- 自动提现 ----------
 
@@ -1870,6 +1886,8 @@ class RainyunSigner:
             return False, 0
 
         points = self.get_points()
+        if points is None:
+            return False, 0
 
         # 解析提现配置
         cfg = str(WITHDRAW_POINTS).strip().lower()
@@ -2114,6 +2132,8 @@ class RainyunSigner:
 
         if code == 200:
             return True, "签到成功"
+        elif needs_binding(msg):
+            return False, "签到前需在账号设置完成绑定"
         elif code == 10004:
             return False, "需要验证码"
         elif code == 30002:
@@ -2129,7 +2149,7 @@ class RainyunSigner:
         result["withdraw_enabled"] = self.withdraw_enabled
 
         # 登录成功后检查提现（需账号提现开关为 1；提现与签到状态无关，仅看总积分）
-        if result["login_ok"]:
+        if result["login_ok"] and not result.get("blocked"):
             if not self.withdraw_enabled:
                 log("\n⏭️ 该账号提现开关为 0（不提现），跳过提现流程")
             else:
@@ -2147,7 +2167,7 @@ class RainyunSigner:
             "username": self.username,
             "login_ok": False,
             "sign_ok":  False,
-            "points":   0,
+            "points":   None,
             "withdraw_ok": False,
             "error":    "",
         }
@@ -2164,7 +2184,12 @@ class RainyunSigner:
         points_before = self.get_points()
 
         # 3. 检查是否已签到
-        if self.check_sign_status():
+        status = self.check_sign_status()
+        if status is None:
+            result.update(points=points_before, error=self.sign_issue, blocked=True)
+            return result
+        if status:
+            result.update(sign_ok=True, already=True)
             result["points"] = points_before
             log("\n✅ 今日已签到，无需重复操作")
             return result
@@ -2187,6 +2212,9 @@ class RainyunSigner:
             return result
 
         # 5. 需要验证码时，走自动验证码求解流程
+        if needs_binding(msg) or "需在账号设置完成绑定" in msg:
+            result.update(blocked=True, error="签到前需在账号设置完成绑定", points=points_before)
+            return result
         if "验证码" in msg or "captcha" in msg.lower():
             log("  🔄 需要验证码，启动自动求解...")
             if self.sign_in_with_captcha():
@@ -2292,6 +2320,12 @@ def main():
                 continue
             break  # 非网络错误或重试次数用完，放弃此账号
 
+        if not signer.logged_in:
+            print("登录未完成，跳过该账号")
+            if not args.status and not args.cookies:
+                all_results.append(dict(name=name, sign_ok=False, points=None,
+                                        withdraw_enabled=False, error="登录未完成"))
+            continue
         if args.status:
             signer.check_sign_status()
             signer.get_points()
@@ -2312,7 +2346,7 @@ def main():
             print(f"\n  {name} ({result['username']})")
             print(f"  登录: {'✅' if result['login_ok'] else '❌'}")
             print(f"  签到: {'✅' if result['sign_ok']  else '❌'}")
-            print(f"  积分: {result['points']}")
+            print(f"  积分: {result['points'] if result['points'] is not None else '未读取'}")
             print(f"  提现开关: {1 if result.get('withdraw_enabled', True) else 0}")
             if result.get('withdraw_ok'):
                 print(f"  提现: ✅ 已申请 {result.get('withdraw_amount', 0)} 积分提现到 {WITHDRAW_TARGET}")
@@ -2327,7 +2361,8 @@ def main():
         for r in all_results:
             status = "✅" if r["sign_ok"] else "❌"
             withdraw_flag = "💸已提现" if r.get("withdraw_ok") else ("⏭️不提现" if not r.get("withdraw_enabled", True) else "")
-            print(f"  {status} {r['name']}  积分:{r['points']} {withdraw_flag}  {r.get('error','')}")
+            points = r['points'] if r['points'] is not None else '未读取'
+            print(f"  {status} {r['name']}  积分:{points} {withdraw_flag}  {r.get('error','')}")
         print(f"{'='*50}")
 
 

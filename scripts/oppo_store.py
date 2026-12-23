@@ -39,6 +39,7 @@ import re
 import time
 import traceback
 import uuid
+from datetime import datetime, timezone, timedelta
 
 import requests
 
@@ -99,26 +100,29 @@ def make_headers(token: str, device: dict) -> dict:
 
 
 def request_api(h: dict, path: str, method: str = "GET", body=None):
-    """统一请求，返回 JSON dict；非 JSON 返回 {"raw": ..., "status": ...}"""
+    """统一请求，响应异常时只返回状态码。"""
     url = BASE + path
     try:
         if method == "POST":
-            resp = requests.post(url, headers=h, data=body, timeout=15)
+            resp = requests.post(url, headers=h, data=body, timeout=15, allow_redirects=False)
         else:
-            resp = requests.get(url, headers=h, timeout=15)
+            resp = requests.get(url, headers=h, timeout=15, allow_redirects=False)
+        if resp.status_code != 200:
+            return {"status": resp.status_code}
         try:
-            return resp.json()
+            result = resp.json()
+            return result if isinstance(result, dict) else {"status": resp.status_code}
         except Exception:
-            return {"raw": resp.text, "status": resp.status_code}
-    except Exception as exc:
-        return {"raw": str(exc), "status": -1}
+            return {"status": resp.status_code}
+    except requests.RequestException:
+        return {"status": -1}
 
 
 def get_msg(r: dict) -> str:
     for k in ("message", "errorMessage", "msg"):
         if r.get(k):
             return r[k]
-    return json.dumps(r, ensure_ascii=False)[:200]
+    return "接口未确认成功"
 
 
 def sleep(seconds: float):
@@ -142,7 +146,7 @@ def get_sign_detail(h, activity_id):
 def discover_sign_activity(h):
     """从签到 H5 页面动态发现当期活动 ID（活动 ID 按月轮换，内置 ID 会过期）"""
     try:
-        resp = requests.get(REFERER, headers={**h, "Accept": "text/html,*/*"}, timeout=15)
+        resp = requests.get(REFERER, headers={**h, "Accept": "text/html,*/*"}, timeout=15, allow_redirects=False)
         if resp.status_code != 200:
             return None
         html = resp.text
@@ -156,6 +160,44 @@ def discover_sign_activity(h):
         return None
 
 
+
+
+def sign_period(data):
+    today = datetime.now(timezone(timedelta(hours=8))).date()
+    awards = data.get("baseAwards")
+    if not isinstance(awards, list) or not awards:
+        return "签到周期缺失"
+    dates = set()
+    for row in awards:
+        try:
+            value = datetime.fromisoformat(str(row["signTime"]).replace("Z", "+00:00"))
+            if value.tzinfo:
+                value = value.astimezone(timezone(timedelta(hours=8)))
+            dates.add(value.date())
+        except (ValueError, KeyError, TypeError, OverflowError):
+            return "签到日期格式异常"
+    if today < min(dates):
+        return "签到活动未开始"
+    if today > max(dates):
+        return "签到活动已过期"
+    return None if today in dates else "签到日历缺少今天"
+
+
+def current_sign(h):
+    reason = "签到详情不可用"
+    for attempt in range(2):
+        activity = discover_sign_activity(h)
+        if not activity and attempt:
+            break
+        activity = activity or SIGN_ACTIVITY_ID_FALLBACK
+        result = get_sign_detail(h, activity)
+        data = result.get("data") if isinstance(result, dict) and result.get("code") == 200 else None
+        if not isinstance(data, dict):
+            continue
+        reason = sign_period(data)
+        if not reason:
+            return activity, data, None
+    return None, {}, reason
 
 
 def sign_in_post(h, activity_id, credits_action_id=CREDITS_ACTION_ID):
@@ -247,21 +289,22 @@ def run_account(token: str, device: dict, label: str) -> str:
     log(f"✅ 登录成功 | 昵称: {data.get('userNickName', '?')} | 当前积分: {data.get('amount', '?')}")
 
     # 2. 签到（动态发现活动 ID，失败回落内置）
-    sign_activity_id = discover_sign_activity(h) or SIGN_ACTIVITY_ID_FALLBACK
-    sign = get_sign_detail(h, sign_activity_id)
-    sdata = sign.get("data") or {}
-    if sign.get("code") == 200 and sdata:
-        if sdata.get("todaySignIn"):
+    sign_activity_id, sdata, reason = current_sign(h)
+    if sign_activity_id:
+        if sdata.get("todaySignIn") in (True, 1, "1", "true"):
             log("✅ 今日已签到")
-        else:
+        elif sdata.get("todaySignIn") in (False, 0, "0", "false"):
             sr = sign_in_post(h, sign_activity_id)
-            if sr.get("code") == 200 and (sr.get("data") or {}).get("receiveStatus"):
+            if (sr.get("code") == 200 and isinstance(sr.get("data"), dict)
+                    and sr["data"].get("receiveStatus") in (True, 1, "1", "true")):
                 award_val = sr["data"].get("awardValue", "?")
                 log(f"✅ 签到成功 +{award_val} 积分")
             else:
                 log(f"⚠️ 签到失败: {get_msg(sr)}")
+        else:
+            log("⚠️ 今日状态不明，跳过签到")
     else:
-        log("⚠️ 获取签到详情失败")
+        log(f"⚠️ {reason}，跳过签到，继续独立任务")
 
     # 签到奖励立即入账，基线取签到后的值，避免汇总误算
     credit_after_sign = query_credit(h)
@@ -331,10 +374,10 @@ def run_account(token: str, device: dict, label: str) -> str:
                         break
                 if task_status_now == 3:
                     log(f"✅ [{name}] 已自动发奖")
-                else:
-                    if task_status_now != 2:
-                        log(f"  ⚠️ 任务状态仍为 {task_status_now}，尝试领奖")
+                elif task_status_now == 2:
                     try_receive_award(h, like_task.get("taskId"), log, name)
+                else:
+                    log(f"  ⚠️ [{name}] 尚未确认可领奖，本轮跳过")
             else:
                 log(f"⚠️ [{name}] 点赞不足 5 次 (实际 {praised})")
         else:

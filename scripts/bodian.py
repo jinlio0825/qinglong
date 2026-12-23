@@ -82,7 +82,7 @@ class Bodian:
     def lottery(self):
         info = self.api("task/info", task="dailyLottery")
         chances = count(info.get("ulotterynums"))
-        if info.get("code") != "free" or chances in ("未知", "0"):
+        if info.get("code") != "free" or chances == "未知" or int(chances) <= 0:
             print("未发现可用免费次数")
             return
         result = self.claim("dailyLottery", 0, type="free", token="", isExt=False)
@@ -95,6 +95,31 @@ class Bodian:
             return
         print(f"宝箱返回金币 {count(result.get('gold'))}，冷却 {count(result.get('countDown'))} 秒")
 
+    def dine(self):
+        task = "dineEarnMoney"
+        seen = set()
+        for field, sub in (("list", "dineCheckIn"), ("conRewardTaskItems", "conDine")):
+            items = self.api("task/info", task=task).get(field, [])
+            if not isinstance(items, list):
+                raise ActivityError("餐点奖励列表异常")
+            for item in items:
+                if not isinstance(item, dict) or str(item.get("status")) != "3":
+                    continue  # 仅普通可领，跳过广告补领、已领取和未知状态
+                key = (sub, count(item.get("id")))
+                if key[1] == "未知" or key in seen:
+                    continue
+                seen.add(key)
+                result = self.claim(task, item["id"], subTaskType=sub, isExt=False, token="")
+                fresh = self.api("task/info", task=task).get(field)
+                if not isinstance(fresh, list) or not any(
+                    isinstance(x, dict) and count(x.get("id")) == key[1]
+                    and str(x.get("status")) == "4" for x in fresh
+                ):
+                    raise ActivityError("餐点奖励已提交，复查未确认")
+                print(f"餐点奖励已确认，返回金币 {count(result.get('gold'))}")
+        if not seen:
+            print("暂无可领普通餐点奖励")
+
 
 def checkin(session, line):
     account = json_account(line, ("uid", "token", "payload", "kwflag"))
@@ -104,6 +129,8 @@ def checkin(session, line):
         client.sign()
         client.lottery()
         client.box()
+        if account.get("dine") is True:
+            client.dine()
     except ActivityError:
         print("本轮已停止，请核对金币余额和任务状态")
         raise
