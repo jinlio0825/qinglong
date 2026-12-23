@@ -52,6 +52,11 @@ python 标准 requests 的 TLS 指纹会被直接拦截并返回 403 WAF 页面�
 
 其余参数全部写死在脚本里(需要时直接改代码), 不用配环境变量。
 
+例外: 免费开红包(合作活动 H5 通道)相关, 与 APP 版同名:
+  XC_FREE_REDPACK_ENABLE  false=关闭免费开红包(合作活动), 默认开
+  XC_FREE_LOTTERY_ENABLE  false=关闭每日免费抽奖(day_num次,领3/9阶梯红包), 默认开
+  XC_PARTNER_INTERVAL     合作活动请求间隔秒(带随机抖动), 默认 3.0
+
 ---------- 三场活动的时间(抓包实证) ----------
   09:00  元宝闪购   svip⚡️1元红包 4000元宝 (exchange_id=200)
   09:30  大牌券     通用大牌券, 每天仅此一场
@@ -133,6 +138,18 @@ PROXY = ""                            # 需要代理时改这里
 
 REQUEST_INTERVAL = 3.0                # 请求间隔秒
 IS_WALLET = False                     # 自动提现, 需要时改 True
+
+# ---------- 合作活动 H5(WebView) 通道: 免费开红包等 (与 APP 版同源, 抓包 gwh + hzaiguojiang + app_id=10) ----------
+PARTNER_BASE_URL = os.getenv("XC_PARTNER_BASE_URL", "https://gwh.xiaocantech.com/rpc")
+PARTNER_APP_SR = os.getenv("XC_PARTNER_APP_SR", "10")
+PARTNER_APP_ID = int(os.getenv("XC_PARTNER_APP_ID", "10"))
+PARTNER_INTERVAL = float(os.getenv("XC_PARTNER_INTERVAL", "3.0"))  # 合作活动不急, 较长间隔+抖动
+PARTNER_UA = os.getenv("XC_PARTNER_UA",
+    "Mozilla/5.0 (Linux; Android 16; PKR110 Build/AP3A.240617.008; wv) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/138.0.7204.179 "
+    "Mobile Safari/537.36 AgentWeb/5.0.8  UCBrowser/11.6.4.950  xcapp;3.23.2.6;Android")
+FREE_REDPACK_ENABLE = os.getenv("XC_FREE_REDPACK_ENABLE", "true").lower() != "false"
+FREE_LOTTERY_ENABLE = os.getenv("XC_FREE_LOTTERY_ENABLE", "true").lower() != "false"
 
 # ---------- 抢大牌(JS 原版 BrandCardAuto 移植, 11-28 修正) ----------
 # XC_BRAND_ENABLE 默认开启: true=抢大牌+元宝闪购, false=只跑日常
@@ -639,6 +656,103 @@ class XiaocanMiniUser:
             return True
         log(f"[礼包] {st.get('msg', st.get('code'))}")
         return False
+
+    # ---------- 合作活动 H5 通道(partner, 与 APP 版对齐) ----------
+    def partner_rpc(self, server, method, body, no_delay=False):
+        """合作活动 H5(WebView) 专用通道: gwh 网关 + hzaiguojiang origin + app_id=10。
+
+        抓包实证(APP 版 12-17): 免费开红包/每日免费抽奖走这条通道,
+        主通道(小程序 app_id=20)打这些接口无效。
+        注意: origin/x-requested-with/UA 三项是 APP 端 WebView 抓包值,
+        mini 端暂无独立抓包, 先原样照搬(gwh 是同一套 H5 页面)。
+        若首跑 code 异常, 抓一次小程序里的合作活动请求对照这三项。
+        间隔用较长随机抖动(默认 3s × 0.7~1.3), 避免恒定节奏的机器特征。
+        """
+        b = dict(body) if isinstance(body, dict) else body
+        if isinstance(b, dict):
+            b["app_id"] = PARTNER_APP_ID   # 强制 10, 覆盖主通道的 20
+        headers = {**self.headers,
+                   "origin": "https://gw.hzaiguojiang.com",
+                   "referer": "https://gw.hzaiguojiang.com/",
+                   "x-app-sr": PARTNER_APP_SR,
+                   "x-requested-with": "com.realtech.xiaocan",   # APP 抓包实证值
+                   "user-agent": PARTNER_UA,                     # APP 抓包实证值
+                   "content-type": "application/json; charset=utf-8",
+                   "servername": server,
+                   "methodname": method,
+                   **self._sign_headers(self.teemo, server, method)}
+        kwargs = {"json": b, "headers": headers, "timeout": 20}
+        if HAS_CURL_CFFI:
+            kwargs["impersonate"] = IMPERSONATE
+        if PROXY:
+            kwargs["proxies"] = {"http": PROXY, "https": PROXY}
+        try:
+            r = http.post(PARTNER_BASE_URL, **kwargs)
+            return r.json() if r.status_code == 200 else {}
+        except Exception as e:
+            log(f"[ERROR] {method}: {e}")
+            return {}
+        finally:
+            if not no_delay:
+                time.sleep(PARTNER_INTERVAL * (0.7 + 0.6 * random.random()))
+
+    def LotterySendRedPack(self):
+        """免费开红包(合作活动发红包): 抓包 code=0。"""
+        try:
+            d = self.partner_rpc("SilkwormMarketing",
+                                 "PartnerPromotionService.LotterySendRedPack",
+                                 {"silk_id": self.silk_id})
+            st = d.get("status") or {}
+            log(f"[免费开红包] code={st.get('code')} {st.get('msg', '')}")
+            return d
+        except Exception as e:
+            log(f"[免费开红包] 异常: {e}")
+            return {}
+
+    def FreeLotteryInfo(self):
+        """partner 通道查免费抽奖信息: day_num=今日剩余免费次数。"""
+        try:
+            d = self.partner_rpc("SilkwormLottery", "SilkwormLotteryMobile.LotteryInfo",
+                                 {"silk_id": self.silk_id})
+            return d.get("lottery_info") or {}
+        except Exception as e:
+            log(f"[免费抽奖信息] 异常: {e}")
+            return {}
+
+    def FreeLottery(self):
+        """partner 通道抽一次(prize_type=1)。"""
+        try:
+            return self.partner_rpc("SilkwormLottery", "SilkwormLotteryMobile.Lottery",
+                                    {"silk_id": self.silk_id, "prize_type": 1})
+        except Exception as e:
+            log(f"[免费抽奖] 异常: {e}")
+            return {}
+
+    def FreeLotteryProgress(self):
+        """partner 通道查抽奖进度(lottery_count/阶梯门槛)。"""
+        try:
+            d = self.partner_rpc("SilkwormLottery", "SilkwormLotteryMobile.GetLotteryProgress",
+                                 {"silk_id": self.silk_id})
+            return d.get("lottery_progress") or {}
+        except Exception as e:
+            log(f"[免费抽奖进度] 异常: {e}")
+            return {}
+
+    def FreeReceiveExtra(self, step):
+        """partner 通道领阶梯红包(step=1/2)。"""
+        try:
+            d = self.partner_rpc("SilkwormLottery", "SilkwormLotteryMobile.ReceiveExtraLottery",
+                                 {"silk_id": self.silk_id, "step": step})
+            prize = d.get("prize") or {}
+            st = d.get("status") or {}
+            if prize:
+                log(f"[阶梯红包] 第{step}档领到 {prize.get('name')} (值{prize.get('prize_value')})")
+            else:
+                log(f"[阶梯红包] 第{step}档: {st.get('msg', st.get('code'))}")
+            return d
+        except Exception as e:
+            log(f"[阶梯红包] 异常: {e}")
+            return {}
 
     def GetLotteryProgress(self):
         """转盘抽奖进度(首档/二档宝箱是否可领)。"""
@@ -1426,6 +1540,37 @@ def run_daily_account(u):
     # 额外抽奖 ×2(进度接口显示宝箱可领才有意义, 先领再抽)
     for s in (1, 2):
         u.ReceiveExtraLottery(s)
+
+    # 每日免费开红包抽奖(partner 通道, 与 APP 版对齐): 用 day_num(今日免费次数)抽满,
+    # 累计 lottery_count 达到 3/9 次后领阶梯红包(饭票/现金红包)。不走幸运抽奖 lucky_times。
+    if FREE_LOTTERY_ENABLE:
+        try:
+            finfo = u.FreeLotteryInfo() or {}
+            day_num = int(finfo.get("day_num") or 0)
+            log(f"[免费开红包] 今日剩余 {day_num} 次")
+            for _ in range(min(day_num, 20)):
+                u.FreeLottery()
+            prog = u.FreeLotteryProgress() or {}
+            cnt = int(prog.get("lottery_count") or 0)
+            log(f"[免费开红包] 累计抽奖 {cnt} 次")
+            for step, need, got in (
+                (1, prog.get("first_step_count"), prog.get("has_got_first_step_prize")),
+                (2, prog.get("second_step_count"), prog.get("has_got_second_step_prize")),
+            ):
+                need_i = int(need or 0)
+                if need_i > 0 and cnt >= need_i and not got:
+                    u.FreeReceiveExtra(step)
+                else:
+                    log(f"[阶梯红包] 第{step}档跳过 (已抽 {cnt}/{need_i}, 已领={bool(got)})")
+        except Exception as e:
+            log(f"[免费开红包] 异常: {e}")
+
+    # 免费开红包(合作活动 H5 通道): 开关默认开, 失败不影响主流程
+    if FREE_REDPACK_ENABLE:
+        try:
+            u.LotterySendRedPack()
+        except Exception as e:
+            log(f"[免费开红包] 异常: {e}")
 
     # 提现 (≥1 元)
     if IS_WALLET:
