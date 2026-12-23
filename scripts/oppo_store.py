@@ -38,6 +38,7 @@ import os
 import re
 import time
 import traceback
+import uuid
 
 import requests
 
@@ -67,6 +68,9 @@ UA = (
 
 
 def make_headers(token: str, device: dict) -> dict:
+    # biz_session_id 是 WebView 页面会话标识，App 每次打开生成一次 UUID v4（无连字符）
+    # 服务端只校验该头存在与否，不校验具体值（实测随机值也能通过）
+    biz_session = uuid.uuid4().hex
     return {
         "Accept": "application/json, text/plain, */*",
         "User-Agent": UA,
@@ -74,7 +78,8 @@ def make_headers(token: str, device: dict) -> dict:
         "Cookie": (
             f"TOKENSID={token}; ENCODE_TOKENSID={token}; "
             "source_type=501; s_channel=oppo_appstore; s_version=500701; "
-            f"brand={device['brand']}; clientPackage=com.oppo.store; apkPkg=com.oppo.store"
+            f"brand={device['brand']}; clientPackage=com.oppo.store; apkPkg=com.oppo.store; "
+            f"biz_session_id={biz_session}"
         ),
         "guid": device["guid"],
         "ouid": device["ouid"],
@@ -86,6 +91,10 @@ def make_headers(token: str, device: dict) -> dict:
         "s_channel": "oppo_appstore",
         "clientPackage": "com.oppo.store",
         "source_type": "501",
+        "constToken": "NrncERNM2MVEWUFVVQacDJwUkAROmhre@bj",
+        "biz_session_id": biz_session,
+        "Origin": "https://hd.opposhop.cn",
+        "X-Requested-With": "com.oppo.store",
     }
 
 
@@ -145,6 +154,20 @@ def discover_sign_activity(h):
         return m.group(1) if m else None
     except Exception:
         return None
+
+
+
+
+def sign_in_post(h, activity_id, credits_action_id=CREDITS_ACTION_ID):
+    """真正的签到接口（需 constToken/biz_session_id 头，缺了返回 500）"""
+    hh = {**h, "Content-Type": "application/json"}
+    body = json.dumps({
+        "activityId": activity_id,
+        "creditsAddActionId": credits_action_id,
+        "business": 1,
+    })
+    return request_api(hh, "/api/cn/oapi/marketing/cumulativeSignIn/signIn",
+                       method="POST", body=body)
 
 
 def sign_in_or_share_task(h, task_id, activity_id=ACTIVITY_ID):
@@ -231,9 +254,9 @@ def run_account(token: str, device: dict, label: str) -> str:
         if sdata.get("todaySignIn"):
             log("✅ 今日已签到")
         else:
-            sr = sign_in_or_share_task(h, sdata.get("taskId"), sign_activity_id)
-            if sr.get("code") == 200:
-                award_val = (sdata.get("baseAwards") or [{}])[0].get("awardValue", 5)
+            sr = sign_in_post(h, sign_activity_id)
+            if sr.get("code") == 200 and (sr.get("data") or {}).get("receiveStatus"):
+                award_val = sr["data"].get("awardValue", "?")
                 log(f"✅ 签到成功 +{award_val} 积分")
             else:
                 log(f"⚠️ 签到失败: {get_msg(sr)}")
@@ -295,8 +318,23 @@ def run_account(token: str, device: dict, label: str) -> str:
                         praised += 1
                         log(f"  👍 重新点赞 {praised}/5 (tid={tid})")
             if praised >= 5:
-                sleep(1)
-                try_receive_award(h, like_task.get("taskId"), log, name)
+                # 点赞计数落库需要时间。轮询任务状态，等 status 变为 2 或 3 再领奖
+                log("  ⏳ 等待服务端计数落库")
+                task_status_now = None
+                for attempt in range(5):
+                    sleep(3)
+                    status = query_task_list(h)
+                    task_now = next((t for t in ((status.get("data") or {}).get("taskDTOList") or []) if t.get("taskId") == like_task.get("taskId")), None)
+                    task_status_now = task_now.get("taskStatus") if task_now else None
+                    if task_status_now in (2, 3):
+                        log(f"  ✅ 任务状态: {task_status_now} (第 {attempt + 1}/5 次查询)")
+                        break
+                if task_status_now == 3:
+                    log(f"✅ [{name}] 已自动发奖")
+                else:
+                    if task_status_now != 2:
+                        log(f"  ⚠️ 任务状态仍为 {task_status_now}，尝试领奖")
+                    try_receive_award(h, like_task.get("taskId"), log, name)
             else:
                 log(f"⚠️ [{name}] 点赞不足 5 次 (实际 {praised})")
         else:
