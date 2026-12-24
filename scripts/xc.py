@@ -1320,14 +1320,28 @@ def run_account(u):
     except Exception as e:
         log(f"[挑战赛] 异常: {e}")
 
-    # 日常任务 ×20 (12/13 号位走广告)
-    for t in range(1, 21):
-        if t == 12:
-            u.OnAdViewed(2)
-        elif t == 13:
-            u.OnAdViewed(4)
-        else:
+    # 日常任务(次数加成): 先查 LotteryInfo 的 is_xxx 标志, 只发未完成的(与 mini 对齐,
+    # 不再盲发 type 1~20)。type 与 is_xxx 对应关系见 xc_mini.py 同段注释。
+    #   type=8 浏览霸王餐页 9 福利页 10 第三方广告 11 抖音商城 2 分享; type=3/5/6 不存在
+    # 12/13 号位(看广告 bus_type=2/4)同样只在有未完成任务时发。
+    li = u.LotteryInfo()
+    TYPE_BY_FLAG = {
+        "is_view_bwc_page": 8,
+        "is_view_welfare_page": 9,
+        "is_view_tp_ad": 10,
+        "is_view_douyin_mall": 11,
+        "if_shared": 2,
+    }
+    todo = [(flag, t) for flag, t in TYPE_BY_FLAG.items() if not li.get(flag)]
+    if todo:
+        for flag, t in todo:
             u.GetDailyTask(t)
+        u.OnAdViewed(2)
+        u.OnAdViewed(4)
+        # 重新查, 让后面幸运抽奖拿到加次数后的 lucky_times
+        li = u.LotteryInfo()
+    else:
+        log("[抽奖次数] 所有任务今日已完成")
 
     # 每日免费开红包抽奖(app_id=10 通道): 用 day_num(今日免费次数)把红包开完,
     # 累计 lottery_count 达到 3/9 次后领阶梯红包(饭票/现金红包)。不走幸运抽奖 lucky_times。
