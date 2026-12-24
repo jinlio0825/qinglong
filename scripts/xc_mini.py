@@ -1520,6 +1520,11 @@ def run_daily_account(u):
     if todo:
         for flag, t in todo:
             ok, _ = u.AddLotteryTimes(t)
+        # 看广告加抽奖次数(APP 版 12/13 号位实证: bus_type=2/4, mini 端同接口同签名算法):
+        # 服务端对浏览类(type=10/11)会校验真实浏览行为, 只发请求不加次数;
+        # 看广告通道则是直接确认制, 发了就 +2 次(今日 APP 版日志实证)。
+        u.OnAdViewed(2)
+        u.OnAdViewed(4)
         # 关键: 做完任务后重新查 LotteryInfo, 否则用的是加次数前的旧数据(P2-5)
         li = u.GetLotteryInfo()
         info = (li or {}).get("lottery_info") or {}
