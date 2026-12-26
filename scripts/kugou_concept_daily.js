@@ -33,9 +33,9 @@ const fs = require('node:fs');
 
 const HOST = 'gateway.kugou.com';
 const SALT = 'NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt';
-const APPID = '3114';
+const APPID = '3116';
 const SRCAPPID = '2919';
-const CLIENTVER = '12530';
+const CLIENTVER = '11640';
 const UA = 'IPhone-12530-WebACKGetData';
 const UNI_UA = 'iOS27.2-Phone12530-1008-0-WiFi';
 const KG_THASH = '000000010dc79eac';
